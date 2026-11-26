@@ -27,7 +27,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <stdarg.h>
 #include <unistd.h>
 
 #if VFS_PROC
@@ -265,21 +264,11 @@ static void proc_meminfo(proc_text_t *l)
 	}
 }
 
-/* printf() into the text (counted when it has no buffer) */
-static void proc_printf(proc_text_t *t, const char *format, ...)
+/* @p v as four hex digits */
+static void proc_hex4(proc_text_t *t, uint16_t v)
 {
-	va_list list;
-
-	va_start(list, format);
-
-	int n = vsnprintf((t->buf != NULL) ? t->buf + t->n : NULL,
-			  (t->buf != NULL) ? t->max + 1u - t->n : 0u, format, list);
-
-	va_end(list);
-
-	if (n > 0) {
-		t->n += (unsigned int)n;
-		t->n = (t->n > t->max) ? t->max : t->n;
+	for (int shift = 12; shift >= 0; shift -= 4) {
+		proc_char(t, "0123456789ABCDEF"[(v >> shift) & 0xFu]);
 	}
 }
 
@@ -289,32 +278,59 @@ static void proc_mem(proc_text_t *l)
 	size_t used, largest, peak, size;
 	unsigned int count;
 
+	/* proc_uint, not printf: a PIC24's printf converts through 64-bit divisions (~75 ms for
+	   this text at 8 MIPS), and cat opens the file again for each piece: through netsh that
+	   was a call of over a second, and the watchdog reset the board */
 	alloc_stats(&used, &count, &largest);
-	proc_printf(l, "heap %u B used %u B free %u B\nblocks %u/%u largest free %u B\n",
-		    (unsigned)alloc_heap_size(), (unsigned)used, (unsigned)(alloc_heap_size() - used),
-		    count, (unsigned)MAX_BLOCK_COUNT, (unsigned)largest);
+	proc_put(l, "heap ");
+	proc_uint(l, (uint32_t)alloc_heap_size(), 0, ' ');
+	proc_put(l, " B used ");
+	proc_uint(l, (uint32_t)used, 0, ' ');
+	proc_put(l, " B free ");
+	proc_uint(l, (uint32_t)(alloc_heap_size() - used), 0, ' ');
+	proc_put(l, " B\nblocks ");
+	proc_uint(l, count, 0, ' ');
+	proc_put(l, "/");
+	proc_uint(l, (uint32_t)MAX_BLOCK_COUNT, 0, ' ');
+	proc_put(l, " largest free ");
+	proc_uint(l, (uint32_t)largest, 0, ' ');
+	proc_put(l, " B\n");
 
 	if (task_stack(&peak, &size) == 0) {
-		proc_printf(l, "stack %u of %u B\n", (unsigned)peak, (unsigned)size);
+		proc_put(l, "stack ");
+		proc_uint(l, (uint32_t)peak, 0, ' ');
+		proc_put(l, " of ");
+		proc_uint(l, (uint32_t)size, 0, ' ');
+		proc_put(l, " B\n");
 	}
 
-	proc_printf(l, "reset %04X", task_reset_cause());
+	proc_put(l, "reset ");
+	proc_hex4(l, task_reset_cause());
 
 #if LETS_WDT
 	task_t *t = task_get_data();
 	uint32_t now = (uint32_t)task_get_system_time();
 
-	proc_printf(l, "\nwatchdog %u ms, ready tasks %u ms", (unsigned)LETS_WDT_MS,
-		    (unsigned)LETS_WDT_DEFAULT_MS);
+	proc_put(l, "\nwatchdog ");
+	proc_uint(l, (uint32_t)LETS_WDT_MS, 0, ' ');
+	proc_put(l, " ms, ready tasks ");
+	proc_uint(l, (uint32_t)LETS_WDT_DEFAULT_MS, 0, ' ');
+	proc_put(l, " ms");
 
 	for (int i = 0; i < TASKS_MAX_COUNT; i++) {
 		/* the ones that check in (task_watch()), and the ones not watched */
 		if (t[i].state != TASK_UNUSED && (t[i].deadline & TASK_WATCH_ALIVE)) {
-			proc_printf(l, "\n  %s %u ms, alive %lu ms ago", t[i].info.name,
-				    t[i].deadline & ~TASK_WATCH_ALIVE,
-				    (unsigned long)((now - t[i].alive) / 1000u));
+			proc_put(l, "\n  ");
+			proc_put(l, t[i].info.name);
+			proc_put(l, " ");
+			proc_uint(l, (uint32_t)(t[i].deadline & ~TASK_WATCH_ALIVE), 0, ' ');
+			proc_put(l, " ms, alive ");
+			proc_uint(l, (now - t[i].alive) / 1000u, 0, ' ');
+			proc_put(l, " ms ago");
 		} else if (t[i].state != TASK_UNUSED && t[i].deadline == 0) {
-			proc_printf(l, "\n  %s not watched", t[i].info.name);
+			proc_put(l, "\n  ");
+			proc_put(l, t[i].info.name);
+			proc_put(l, " not watched");
 		}
 	}
 #endif
@@ -360,7 +376,7 @@ static int proc_mem_text(char *buf, unsigned int max)
 	proc_text_t t = {buf, 0, max};
 
 	proc_mem(&t);
-	proc_printf(&t, "\n");
+	proc_char(&t, '\n');
 
 	return (int)t.n;
 }
@@ -376,7 +392,12 @@ static void proc_mounts(proc_text_t *t)
 		void *fs = vfs_mount_get((uint8_t)i, &type);
 
 		if (fs != NULL && vfs_dir_path((uint8_t)i, path, sizeof(path)) == 0) {
-			proc_printf(t, "%s %s %s\n", type->source(fs), path, type->name);
+			proc_put(t, type->source(fs));
+			proc_char(t, ' ');
+			proc_put(t, path);
+			proc_char(t, ' ');
+			proc_put(t, type->name);
+			proc_char(t, '\n');
 		}
 	}
 }

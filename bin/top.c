@@ -35,7 +35,18 @@ static int top_line(unsigned int i, char *piece, unsigned int max)
 	if (i < 2u) {
 		strcpy(path, (i == 0u) ? "/proc/stat" : "/proc/meminfo");
 	} else {
-		snprintf(path, sizeof(path), "/proc/%u", i - 2u);
+		/* "/proc/N" by hand: snprintf() is slow on a small MCU (a PIC24: ~10 ms a number), and
+		   the slots after the last task are tried too, all in one call: through netsh that
+		   was over a second and the watchdog reset the board */
+		unsigned int k = i - 2u;
+		char *p = path + 6;
+
+		strcpy(path, "/proc/");
+		if (k >= 10u) {
+			*p++ = (char)('0' + k / 10u % 10u);
+		}
+		*p++ = (char)('0' + k % 10u);
+		*p = '\0';
 	}
 
 	int fd = open(path, O_RDONLY, 0);

@@ -175,6 +175,24 @@ static int checks(void *arg, uint64_t now)
 		CHECK(n > 30 && strncmp(buf, "up 0d 00:00:01  tasks 3  loop ", 30) == 0);
 		fd = open("/proc/mem", O_RDONLY, 0);
 		CHECK(fd >= 0 && read(fd, buf, 5) == 5 && strncmp(buf, "heap ", 5) == 0 && close(fd) == 0);
+		/* the whole text, as the printf it was made with before (now without printf: fast on a PIC24) */
+		{
+			char want[64];
+			size_t used, largest;
+			unsigned int count;
+
+			fd = open("/proc/mem", O_RDONLY, 0);
+			n = (fd < 0) ? -1 : read(fd, buf, sizeof(buf) - 1);
+			buf[(n < 0) ? 0 : n] = '\0';
+			close(fd);
+			alloc_stats(&used, &count, &largest);
+			snprintf(want, sizeof(want), "heap %u B used ", (unsigned)alloc_heap_size());
+			CHECK(strncmp(buf, want, strlen(want)) == 0);
+			snprintf(want, sizeof(want), "/%u largest free ", (unsigned)MAX_BLOCK_COUNT);
+			CHECK(strstr(buf, " B\nblocks ") != NULL && strstr(buf, want) != NULL);
+			snprintf(want, sizeof(want), "reset %04X", task_reset_cause());
+			CHECK(strstr(buf, want) != NULL && n > 0 && buf[n - 1] == '\n');
+		}
 		CHECK(open("/proc/stat", O_WRONLY, 0) < 0 && open("/proc/99", O_RDONLY, 0) < 0);
 		CHECK(remove("/proc/stat") == -1 && umount("/proc") == 0 && mount("proc", "/proc", "proc", 0, NULL) == 0);
 		struct statvfs sv;
