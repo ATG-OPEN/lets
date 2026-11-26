@@ -499,18 +499,25 @@ static int checks(void *args, uint64_t t)
 		queue_put(&qb, "s3cret\nprobe h\n");
 		shell_loop(NULL, 0);
 		CHECK(probes == 4 && strcmp(last_arg, "h") == 0);
+		/* logout: locked again, the rest of its line and the next line do not run */
+		queue_put(&qb, "logout; probe x\nprobe y\n");
+		CHECK(shell_loop(NULL, 0) == 2000 && probes == 4);
+		queue_put(&qb, "s3cret\nprobe z\n");
+		shell_loop(NULL, 0);
+		CHECK(probes == 5 && strcmp(last_arg, "z") == 0);
+		CHECK(system("logout x") == -1);
 
 		/* a terminal: "Password: ", no echo, then the prompt */
 		CHECK(system("std -t term") == 0);
 		sink_len = 0;
 		sink[0] = '\0';
 		type("probe i\r");
-		CHECK(probes == 4 && strstr(sink, "probe") == NULL);
+		CHECK(probes == 5 && strstr(sink, "probe") == NULL);
 		CHECK(strncmp(sink, "Password: \r\n", 12) == 0);
 		type("s3cret\r");
 		CHECK(strstr(sink, "s3cret") == NULL && strstr(sink, "Password: \r\n> ") != NULL);
 		type("probe j\r");
-		CHECK(probes == 5 && strcmp(last_arg, "j") == 0);
+		CHECK(probes == 6 && strcmp(last_arg, "j") == 0);
 		CHECK(system("passwd") == -1 && system("passwd -") == 0);
 		CHECK(system("std sink") == 0);
 		step = 2;

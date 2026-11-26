@@ -41,6 +41,7 @@
  * and the prompt when the word is taken.
  * A wrong word: no command runs, the rest of what was read is dropped and the shell reads
  * nothing for SHELL_PASSWORD_DELAY ms. Only a 32-bit hash of the word is kept.
+ * `logout` locks the shell it is typed into again: its next line is a password.
  */
 
 #include "../vfs/vfs.h"
@@ -160,6 +161,7 @@ static uint32_t shell_password; /* FNV-1a of the password, 0: none */
 static bool shell_password_set; /* passwd ran, or the default is taken */
 static bool shell_asking;	/* the running shell is locked: its input is a password */
 static bool shell_refused;	/* a wrong password: wait before reading again */
+static bool shell_out;		/* `logout` ran: the rest of its line does not */
 
 static uint32_t shell_hash(const char *word)
 {
@@ -181,6 +183,24 @@ int shell_passwd(void *args, int argc, char *argv[])
 
 	shell_password = (strcmp(argv[1], "-") == 0) ? 0 : shell_hash(argv[1]);
 	shell_password_set = true;
+
+	return 0;
+}
+
+int shell_logout(void *args, int argc, char *argv[])
+{
+	(void)args;
+	(void)argv;
+
+	if (argc != 1) {
+		printf("usage: logout\n");
+		return -1;
+	}
+
+	if (shell_typed != NULL) {
+		shell_typed->granted = 0;
+		shell_out = true;
+	}
 
 	return 0;
 }
@@ -229,6 +249,11 @@ static void shell_run(char *line)
 	shell_typed = shell;
 
 	while (line != NULL && !task_stopping()) {
+#ifndef SHELL_NO_PASSWORD
+		if (shell_out) {
+			break; /* `logout; cmd`: cmd waits for the password */
+		}
+#endif
 		char *command = line;
 		bool quoted = false;
 		char *p = line;
@@ -247,6 +272,9 @@ static void shell_run(char *line)
 	}
 
 	shell_typed = NULL;
+#ifndef SHELL_NO_PASSWORD
+	shell_out = false;
+#endif
 }
 
 /* a command's task still runs: true while the shell waits for it */

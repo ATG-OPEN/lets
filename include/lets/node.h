@@ -39,6 +39,13 @@ typedef struct {
  */
 int vfs_node_create(const char *path, bool hidden, void *args, const vfs_handler_t *handlers);
 
+/**
+ * @brief For a node's read handler: the party on the other end of this stream is a new one (a
+ * packet port whose packets now come from another address). A shell reading it asks for its
+ * password again (bin/shell.h).
+ */
+void vfs_peer_new(void);
+
 /** @brief Registers a command (`/opt/NAME`, or a plain name in /bin). @return 0 or -1. */
 int vfs_register_app(const char *path, int (*execute_handler)(void *args, int argc, char *argv[]));
 

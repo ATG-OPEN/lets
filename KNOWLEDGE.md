@@ -83,7 +83,9 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
 - **Shell:** `std [-t] NODE` moves the shell (terminal or link mode), `;` separates commands,
   redirection `<` `>`; commands `ls cd cat echo top kill mv touch rm cp mount df date uptime passwd
   reboot ...`; password asked once per input stream, again after `vfs_peer_new()`; default
-  `123456` (`SHELL_PASSWORD_DEFAULT`), `passwd WORD` / `passwd -` in `/boot/rc`.
+  `123456` (`SHELL_PASSWORD_DEFAULT`), `passwd WORD` / `passwd -` in `/boot/rc`; `logout` locks the
+  shell it is typed into again (2026-11-26). A shell straight on a shared stream stays logged in
+  for the next party unless its driver calls `vfs_peer_new()`: the setup's choice.
   **Link mode prints the prompt (`<cwd>$ `) after every command** (since 8131f4a): programs on the
   other end use it as "command done".
 - **Optional nodes** (`opt/`): `gpa` (GPIO/ADC/DAC channel as a node; one native float per read or

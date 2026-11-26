@@ -692,7 +692,7 @@ static void test_tree(void)
 	s = type("ls /dev/\t");
 	CHECK(strstr(s, "ttyS1  ") != NULL && strstr(s, "led1  ") != NULL &&
 	      strstr(s, "ee0  ") != NULL && strstr(s, "probe") == NULL);
-	s = type("ls /bin/l\t"); /* ls only: led1 is in /dev */
+	s = type("ls /bin/ls\t"); /* ls only: led1 is in /dev (logout too starts with l) */
 	CHECK(strcmp(s, "ls /bin/ls ") == 0);
 	type("cd ..\r");
 	CHECK(vfs_cwd() == VFS_ROOT);

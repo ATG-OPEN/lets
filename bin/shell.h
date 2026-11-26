@@ -74,6 +74,18 @@ void shell_wait(task_t *t);
  */
 int shell_passwd(void *args, int argc, char *argv[]);
 
+/**
+ * @brief The `logout` command: locks the shell it is typed into again, as a new peer would;
+ *        its next input line is a password (the rest of the line after `logout;` does not run).
+ *
+ * For a shell on a stream that more than one party reaches (a packet port, a shared link):
+ * once given, the password holds for whoever writes next until the shell is locked again.
+ * A program that serves such a stream calls vfs_peer_new() in its read handler when the
+ * party changes; a party leaving types `logout`. A shell opened straight on a shared stream
+ * without either stays open to the next party: that is the setup's choice, not the shell's.
+ */
+int shell_logout(void *args, int argc, char *argv[]);
+
 /** @brief The `shell` command: shell [-t] < in > out, a shell on these streams. */
 int shell_start(void *args, int argc, char *argv[]);
 

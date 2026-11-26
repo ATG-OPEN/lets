@@ -802,7 +802,7 @@ const vfs_command_t vfs_commands[] = {
 	{"echo", bin_echo},	{"ls", bin_ls},
 	{"mkdir", bin_mkdir},
 #ifndef SHELL_NO_PASSWORD
-	{"passwd", shell_passwd},
+	{"passwd", shell_passwd},	{"logout", shell_logout},
 #endif
 	{"pwd", bin_pwd},
 	{"reboot", reboot_execute},	{"rm", bin_rm},
