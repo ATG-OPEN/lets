@@ -7,6 +7,8 @@
  * table: paths, bare names, /bin, /dev, /opt, /tmp, mounts, open / read / write / lseek and
  * the shell commands.
  */
+#include <errno.h>
+
 #include "../kernel/task.h"
 #include "../kernel/alloc.h"
 #include "../bin/shell.h"
@@ -467,6 +469,14 @@ static int cmd_probe(void *args, int argc, char *argv[])
 	return 7;
 }
 
+/* a refusal a caller tells apart by errno: it prints, then says EBUSY */
+static int cmd_busy(void *args, int argc, char *argv[])
+{
+	printf("-busy\n");
+	errno = EBUSY;
+	return -1;
+}
+
 /* a line longer than printf()'s own buffer (256) */
 static int cmd_long(void *args, int argc, char *argv[])
 {
@@ -626,6 +636,14 @@ static void test_tree(void)
 		CHECK(system("echo again > /mnt/ee/again") == 0);
 		CHECK(system("cat < /mnt/ee/again > /tmp/again") == 6 && system("rm /tmp/again") == 0);
 	}
+
+	/* the command's errno stays what it left, also after its redirection was closed */
+	CHECK(vfs_register_app("busy", cmd_busy) == 0);
+	errno = 0;
+	CHECK(system("busy > /tmp/busy") == -1 && errno == EBUSY);
+	errno = 0;
+	CHECK(system("busy") == -1 && errno == EBUSY);
+	CHECK(read_all("/tmp/busy", buf, sizeof(buf)) == 6 && system("rm /tmp/busy") == 0);
 
 	CHECK(system("echo x > /no/such/dir/x") == -1);
 	CHECK(system("echo y > /mnt/ee/a > /no/such/dir/x") == -1);

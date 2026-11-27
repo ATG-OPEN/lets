@@ -457,7 +457,8 @@ static inline __attribute__((always_inline)) int posix_run(void)
  * vfs_interpreter_set(), as a task of its name. With
  * `<`, `>` or `>>` the command, and the tasks it starts, run on those streams
  * (see posix_redirect()). Returns the command's result, or -1 when there is no
- * such command.
+ * such command; errno is what the command left (a caller can tell a refusal such as EBUSY from
+ * another failure), also after a redirection's streams were closed.
  */
 int __attribute__((__section__(".libc.system"))) system(const char *input)
 {
@@ -497,6 +498,7 @@ int __attribute__((__section__(".libc.system"))) system(const char *input)
 
 	int in = (s->in != saved.in) ? s->in : -1;
 	int out = (s->out != saved.out) ? s->out : -1;
+	int e = errno; /* the command's: closing its streams must not change it */
 
 	/* not cwd: `cd` is what a command is for */
 	s->in = saved.in;
@@ -504,6 +506,7 @@ int __attribute__((__section__(".libc.system"))) system(const char *input)
 	s->terminal = saved.terminal;
 
 	vfs_streams_close(in, out);
+	errno = e;
 
 	return r;
 #endif
