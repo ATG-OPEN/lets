@@ -68,11 +68,21 @@ static int flash24_read(vfs_blk_t *blk, uint32_t addr, void *buffer, unsigned in
 		return -1;
 	}
 
-	for (unsigned int i = 0; i < length; i++) {
+	/* one flash read for each two bytes */
+	for (unsigned int i = 0; i < length;) {
 		uint32_t a = addr + i;
 		uint16_t w = flash24_word(f, f->live, a & ~1ul);
 
-		p[i] = (uint8_t)((a & 1u) ? (w >> 8) : w);
+		if (a & 1u) {
+			p[i++] = (uint8_t)(w >> 8);
+			continue;
+		}
+
+		p[i++] = (uint8_t)w;
+
+		if (i < length) {
+			p[i++] = (uint8_t)(w >> 8);
+		}
 	}
 
 	return 0;

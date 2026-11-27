@@ -256,24 +256,74 @@ static unsigned int as_read_text(as_state_t *s, uint16_t at, char *buf, unsigned
 	return k;
 }
 
-/* the file: opened for each read, by the path it had where the script started */
+/*
+ * The file is open only inside one task call of its script, by the path it had where the script
+ * started: opened at the first line read, closed at the call's end and before a command runs
+ * (the command may change the file, or need the handle). So the lines one call reads - up to
+ * ARGSCRIPT_STEPS, and every line a skip or a goto passes - cost one open, and a file system that
+ * keeps its place in an open file (tfs: the block chain) reads them in order instead of finding
+ * each one from the file's start; between calls the script holds no handle. A read brings a whole
+ * line's room (ARGSCRIPT_LINE_SIZE - 1 bytes); the short lines it holds are not read again. One
+ * script line runs at a time, so one handle and one read-ahead serve all scripts.
+ */
+static int as_fd = -1;
+static const as_state_t *as_fd_of;
+
+/* what the last read brought (a line is asked for whole, ARGSCRIPT_LINE_SIZE - 1 bytes, but most
+   lines are short): the next lines come from here while they end in it */
+static char as_ahead[ARGSCRIPT_LINE_SIZE];
+static uint16_t as_ahead_at;
+static uint16_t as_ahead_n;
+
+static void as_file_close(void)
+{
+	if (as_fd >= 0) {
+		close(as_fd);
+		as_fd = -1;
+	}
+
+	as_fd_of = NULL;
+	as_ahead_n = 0;
+}
+
 static unsigned int as_read_file(as_state_t *s, uint16_t at, char *buf, unsigned int n)
 {
-	int fd = open(s->path, O_RDONLY, 0);
+	if (as_fd_of != s) {
+		as_file_close();
+		as_fd = open(s->path, O_RDONLY, 0);
+		as_fd_of = (as_fd >= 0) ? s : NULL;
+	}
 
 	/* gone, or no heap for the handle now: counted, as_task() tries again */
-	s->stalled = (fd < 0) ? (uint8_t)(s->stalled + 1u) : 0u;
+	s->stalled = (as_fd < 0) ? (uint8_t)(s->stalled + 1u) : 0u;
 
-	if (fd < 0) {
+	if (as_fd < 0) {
 		return 0;
 	}
 
+	/* a whole line already read */
+	if (at >= as_ahead_at && at < as_ahead_at + as_ahead_n) {
+		unsigned int k = (unsigned int)(as_ahead_at + as_ahead_n - at);
+		const char *p = as_ahead + (at - as_ahead_at);
+
+		if (memchr(p, '\n', k) != NULL) {
+			k = (k < n) ? k : n;
+			memcpy(buf, p, k);
+
+			return k;
+		}
+	}
+
 	/* a file that became shorter than where the script is: its end (not its start again) */
-	int r = (lseek(fd, at, SEEK_SET) == (off_t)at) ? read(fd, buf, n) : 0;
+	n = (n < sizeof(as_ahead)) ? n : (unsigned int)sizeof(as_ahead);
 
-	close(fd);
+	int r = (lseek(as_fd, at, SEEK_SET) == (off_t)at) ? read(as_fd, as_ahead, n) : 0;
 
-	return (r > 0) ? (unsigned int)r : 0u;
+	as_ahead_at = at;
+	as_ahead_n = (r > 0) ? (uint16_t)r : 0u;
+	memcpy(buf, as_ahead, as_ahead_n);
+
+	return as_ahead_n;
 }
 
 /* the next line to as_raw without indentation and trailing spaces */
@@ -758,7 +808,11 @@ static int as_step(as_state_t *s)
 		 * freed first. A boot script holds its copy of the text and its variables (half a KB on a
 		 * small board) up to here; the last line often starts a task that needs that memory.
 		 */
-		if (s->depth == 0 && as_last(s)) {
+		bool last = s->depth == 0 && as_last(s);
+
+		as_file_close(); /* the command may change the file, or need the handle */
+
+		if (last) {
 			as_var_free(s);
 			free(s); /* its block is gone: the task's end has nothing more to free */
 			system(as_line); /* as_line is not in the state */
@@ -873,11 +927,21 @@ static int as_sleep(as_state_t *s)
 	return (int)ms;
 }
 
-/* the script task: a few lines per call */
+/* the script task: a few lines per call; its file closed at the call's end */
+static int as_calls(as_state_t *s);
+
 static int as_task(void *args, uint64_t system_time)
 {
-	as_state_t *s = args;
+	int r = as_calls(args);
 
+	(void)system_time;
+	as_file_close();
+
+	return r;
+}
+
+static int as_calls(as_state_t *s)
+{
 	if (s->wait > 0) {
 		return as_sleep(s);
 	}

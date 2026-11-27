@@ -99,9 +99,14 @@ argscript_start("selftest", selftest);    /* a new task named "selftest" */
 
 `as` runs a file: anything `lseek()` can size, such as a file on a vfs mount
 or a RAM file, under 64 KB. The script is not copied: only its path is kept,
-and each line is read from the file when it runs (the file is opened, read at
-the line and closed again), so a script of any length holds about 60 bytes of
-heap. A change to the file shows from the next line read on. A file that
+and each line is read from the file when it runs, so a script of any length
+holds about 60 bytes of heap. The file is open only inside one task call of the
+script: opened at the call's first line, closed at its end and before a command
+line runs (the command may change the file); the lines of a call - up to
+`ARGSCRIPT_STEPS`, and every line a skip or a `goto` passes - are read in order
+from that one handle, and one read of a line's room (95 bytes) serves the short
+lines it holds. A change to the file shows from the next call, or after the
+next command, on. A file that
 cannot be opened (opening needs a little heap) is tried again every 10 ms; after
 2 s the script ends with `-as: cannot read`. The path is taken in the
 directory where `as` ran, also after a `cd` in the script.
@@ -680,7 +685,10 @@ Stop them with `kill fast` and `kill slow`.
   line that grows longer than that through `$` expansion is an error.
 - **`as` runs files** (anything `lseek()` can size) under 64 KB. Each line is
   read from the file when it runs, so editing the file changes a script that
-  is running from the next line on.
+  is running from its next task call on.
+- **A `goto` and `run NAME :label` look for the label from the file's start**:
+  on a small MCU every line before it is read again. Keep long comments at the
+  end of a script file, and the labels that run often near its top.
 - **Numbers have 7 significant digits.** Above 9 999 999, counters lose
   precision (and print as `1e+07`, for example).
 - **`goto` closes every open block.** Do not jump into a loop or an `if`.

@@ -205,6 +205,7 @@ static void log_add(const char *text)
 
 static long long_pos; /* the read position of the file open now */
 static int flaky_fails;
+static unsigned big_opens, open_files; /* opens of `big`; files open now */
 static int flaky_lose; /* what `lose` sets flaky_fails to */
 
 /* the working directory, as a path: directory 5 is /d5 */
@@ -233,8 +234,11 @@ int t_open(const char *path, int flags, ...)
 		return 7;
 	if (strcmp(path, "long") == 0)
 		return 8;
-	if (strcmp(path, "big") == 0)
+	if (strcmp(path, "big") == 0) {
+		big_opens++;
+		open_files++;
 		return 9;
+	}
 	/* opens after flaky_fails more tries (as with a full heap) */
 	if (strcmp(path, "flaky") == 0 && flaky_fails > 0) {
 		flaky_fails--;
@@ -290,7 +294,8 @@ off_t t_lseek(int fd, off_t offset, int whence)
 
 int t_close(int fd)
 {
-	(void)fd;
+	if (fd == 9)
+		open_files--;
 	return 0;
 }
 
@@ -553,7 +558,16 @@ int main(void)
 		p += snprintf(p, end - p, "   echo %0120d\n", 7); /* indented, longer than a line: cut */
 		snprintf(p, end - p, "echo big $n\nend\n");
 	}
+	big_opens = 0;
 	check("as big file", "as big", 20, NULL);
+	/* one open per task call (its lines, up to ARGSCRIPT_STEPS, and the lines a skip passes) and
+	   after each command, not one per line: ~60 lines, 3 of them commands */
+	if (big_opens == 0 || big_opens > 20 || open_files != 0) {
+		printf("FAIL as big file: %u opens (one a task call, not a line), %u left open\n", big_opens, open_files);
+		failed++;
+	} else {
+		printf("ok   as big file: %u opens of the file for its ~190 line reads, none left open\n", big_opens);
+	}
 	/* the long line is cut to 95 characters with its indentation, its rest skipped */
 	if (strncmp(out, "[heap][echo 0000", 16) != 0 || strlen(out) != 6 + 94 + 12 + 32 ||
 	    strstr(out, "0][echo big 3]{-as line 58: end without block}") == NULL) {
