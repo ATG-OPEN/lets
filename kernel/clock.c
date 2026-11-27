@@ -77,12 +77,49 @@ static void clock_set(uint64_t us)
 	clock_valid = true;
 }
 
+/*
+ * us -> whole seconds and the us left, without a 64-bit division at each call (a library loop of
+ * thousands of instruction cycles on a 16-bit MCU, and router-fs asks the monotonic time at every
+ * poll of a port): the second given last and where it began, moved on by whole seconds; divided
+ * again only when the time went back (CLOCK_REALTIME set) or on by more than CLOCK_SPLIT_S.
+ */
+#define CLOCK_SPLIT_S 64u
+
+typedef struct {
+	uint64_t at; /* the us the second began */
+	uint32_t sec;
+} clock_split_t;
+
+static clock_split_t clock_split_of[2]; /* 0 CLOCK_REALTIME, 1 the others */
+
+static uint32_t clock_split(clock_split_t *c, uint64_t us, uint32_t *rest)
+{
+	if (us < c->at || us - c->at >= (uint64_t)CLOCK_SPLIT_S * 1000000u) {
+		c->sec = (uint32_t)(us / 1000000u);
+		c->at = (uint64_t)c->sec * 1000000u;
+	}
+
+	uint32_t r = (uint32_t)(us - c->at);
+
+	while (r >= 1000000u) {
+		r -= 1000000u;
+		c->sec++;
+		c->at += 1000000u;
+	}
+
+	*rest = r;
+
+	return c->sec;
+}
+
 int clock_gettime(clockid_t clock, struct timespec *t)
 {
-	uint64_t us = (clock == CLOCK_REALTIME) ? clock_realtime() : task_get_system_time();
+	bool real = clock == CLOCK_REALTIME;
+	uint64_t us = real ? clock_realtime() : task_get_system_time();
+	uint32_t rest;
 
-	t->tv_sec = (time_t)(us / 1000000u);
-	t->tv_nsec = (long)(uint32_t)(us - (uint64_t)t->tv_sec * 1000000u) * 1000;
+	t->tv_sec = (time_t)clock_split(&clock_split_of[real ? 0 : 1], us, &rest);
+	t->tv_nsec = (long)rest * 1000;
 
 	return 0;
 }
@@ -102,10 +139,11 @@ int clock_settime(clockid_t clock, const struct timespec *t)
 int gettimeofday(struct timeval *tv, void *tz)
 {
 	uint64_t us = clock_realtime();
+	uint32_t rest;
 
 	(void)tz;
-	tv->tv_sec = (time_t)(us / 1000000u);
-	tv->tv_usec = (suseconds_t)(us - (uint64_t)tv->tv_sec * 1000000u);
+	tv->tv_sec = (time_t)clock_split(&clock_split_of[0], us, &rest);
+	tv->tv_usec = (suseconds_t)rest;
 
 	return 0;
 }
