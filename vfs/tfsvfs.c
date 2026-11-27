@@ -281,7 +281,7 @@ int vfs_tfs_mkfs(void *args, int argc, char *argv[])
 		return -1;
 	}
 
-	for (int i = VFS_DIR_FIRST; i < VFS_DIR_FIRST + (int)VFS_DIRS_MAX; i++) {
+	for (int i = VFS_DIR_FIRST; i < VFS_DIR_FIRST + (int)vfs_dirs_max; i++) {
 		const vfs_fs_type_t *type;
 		tfs_t *fs = vfs_mount_get((uint8_t)i, &type);
 

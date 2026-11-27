@@ -34,7 +34,8 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
 
 - **Boot:** `task_initialize(system_time_get)`, `vfs_initialize()`, board nodes,
   `shell_initialize()`, `vfs_bin_initialize()`, `vfs_interpreter_set(argscript_execute)`,
-  `system("/boot/rc")`, `tasks_start()`; heap `ALLOC_INIT_HEAP(size)`.
+  `system("/boot/rc")`, `tasks_start()`; tables and heap `LETS_STORAGE(tasks, nodes, fds, dirs,
+  blocks, heap)` once in main.c (0: LETS's size; `ALLOC_INIT_HEAP(size)` = all tables default).
 - **Tasks** (`kernel/task.h`): `task_create(name, fn, args)`; `fn` returns ms to sleep (`> 0`,
   max 32767), `0` run again, `< 0` stop (owned memory freed); `task_alloc()`, `task_stopping()`,
   `shell_wait(task)`.
@@ -94,8 +95,17 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   `-stat` shows the swaps; `-DTTY_DPX_AUTO=0` builds it out: ~600 B code, 10 B RAM a port).
 - **Libraries** (`lib/`): `args` (argv, dotted paths such as `1.2.5`), `byte8` (framing + CRC16, up to
   250 data bytes), `ddata`, `pidlib`, `queue`, `ema_filter`, `medianfilter` (the PIC24 device ID `uuid` is in `port/pic24`).
-- **Build flags:** `TASKS_MAX_COUNT` (16), `VFS_NODES_MAX` (24), `MAX_BLOCK_COUNT` (32 heap
-  blocks), `VFS_NO_TFS`, `VFS_SYSTEM_STACK` (384 B, XC16), `SHELL_PASSWORD_DEFAULT`, `LETS_WDT` (0),
+- **Table sizes are not build flags** (owner 2026-11-27, "LETS must be universal"): the project's
+  main.c defines the tables and heap once, `LETS_STORAGE(tasks, nodes, fds, dirs, blocks, heap)`
+  (`kernel/storage.h`; 0 = LETS's default: 16, 24, 8, 8 (6 no tfs, +1 /proc), 32, 2048 B).
+  `ALLOC_INIT_HEAP(n)` = `LETS_STORAGE(0,0,0,0,0,n)`; `TASKS_MAX_COUNT`, `VFS_NODES_MAX`,
+  `VFS_FDS_MAX`, `VFS_DIRS_MAX`, `MAX_BLOCK_COUNT` are only those defaults now (old `-D` still
+  works until a project migrates). Library code uses `task_table_max`, `vfs_nodes_max`,
+  `vfs_fds_max`, `vfs_dirs_max`, `alloc_blocks_max` (extern consts) - so must board code. No weak
+  symbols: XC16 (no `--gc-sections`) keeps an overridden weak array's RAM. Cost: +450 B code on the
+  GP202 reference (XC16 -O1), RAM the same. `TTY_PORTS` and `ARGSCRIPT_VARS` stay build flags (they
+  pick code: UART interrupts, variables).
+- **Build flags:** `VFS_NO_TFS`, `VFS_SYSTEM_STACK` (384 B, XC16), `SHELL_PASSWORD_DEFAULT`, `LETS_WDT` (0),
   `LETS_WDT_MS` (2000; PIC24 uses config bits), `LETS_WDT_DEFAULT_MS` (1000), `LETS_WDT_NO_TRAPS`.
 
 ## Where things are
@@ -132,6 +142,7 @@ to the project.
   say so in README "On the MCU" - projects list kernel sources by hand and stop linking.
 - [ ] Shell output format (prompt, password prompt, error lines): programs that drive a shell
   over a link parse it; note the change in the commit and README.
+- [ ] A new table in the kernel: in `LETS_STORAGE()` (kernel/storage.h), not a `-D` size.
 - [ ] Every size or default change (`TASKS_MAX_COUNT`, `VFS_NODES_MAX`, heap, stack use): check the
   64 KB / 8 KB reference build still fits.
 - [ ] `byte8`, `args`, `vfs.h`, `task.h` are used by code outside the kernel: keep them

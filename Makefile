@@ -42,6 +42,10 @@ build/test_vfs: tests/test_vfs.c $(VFS) vfs/dev/flash24.c | build
 build/test_kernel: tests/test_kernel.c $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_kernel.c $(KERNEL) -o $@
 
+# LETS_STORAGE(): the project's own sizes in main.c, no size flags
+build/test_storage: tests/test_storage.c $(KERNEL) | build
+	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_storage.c $(KERNEL) -o $@
+
 build/test_sleep: tests/test_sleep.c $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_sleep.c $(KERNEL) -o $@
 
@@ -79,8 +83,9 @@ LIBS    = $(wildcard lib/*.c) $(wildcard opt/*.c)
 libs: | build
 	for f in $(LIBS); do $(CC) $(CFLAGS) $(PRELUDE) -Werror -c $$f -o build/$$(basename $$f .c).o || exit 1; done
 
-test: build/test_kernel build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx libs
+test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx libs
 	./build/test_kernel
+	./build/test_storage
 	./build/test_sleep
 	./build/test_wdt
 	./build/test_proc

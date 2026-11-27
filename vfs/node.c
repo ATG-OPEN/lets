@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include <string.h>
 
-static vfs_node_t vfs_nodes[VFS_NODES_MAX];
+/* the node table, vfs_nodes[] and vfs_nodes_max, is the project's: LETS_STORAGE() in its main.c */
 
 vfs_node_t *vfs_nodes_get(void)
 {
@@ -22,7 +22,7 @@ vfs_node_t *vfs_nodes_get(void)
 /* empties the table; vfs_initialize() calls it first */
 void vfs_nodes_clear(void)
 {
-	memset(vfs_nodes, 0, sizeof(vfs_nodes));
+	memset(vfs_nodes, 0, vfs_nodes_max * sizeof(vfs_nodes[0]));
 }
 
 int vfs_node_new(const char *name, bool hidden, void *args, const vfs_handler_t *handlers)
@@ -31,7 +31,7 @@ int vfs_node_new(const char *name, bool hidden, void *args, const vfs_handler_t 
 		return -1;
 	}
 
-	for (int i = 0; i < VFS_NODES_MAX; i++) {
+	for (int i = 0; i < (int)vfs_nodes_max; i++) {
 		vfs_node_t *n = &vfs_nodes[i];
 
 		if (n->handlers == NULL) {

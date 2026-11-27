@@ -345,7 +345,7 @@ static vfs_node_t *posix_command(const char *name, bool *found, const vfs_comman
 
 	/* plain nodes first, then /opt and the other directories */
 	for (int pass = 0; pass < 2; pass++) {
-		for (int i = 0; i < VFS_NODES_MAX; i++) {
+		for (int i = 0; i < (int)vfs_nodes_max; i++) {
 			vfs_node_t *n = t + i;
 
 			if (n->handlers == NULL || (((uint8_t)n->name[0] & 0x80u) != 0) != (pass == 1)) {

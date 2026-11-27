@@ -34,8 +34,9 @@ uint64_t system_time_get(void)
 
 ## Heap
 
-`ALLOC_INIT_HEAP(size);` once, in one C file. `malloc` / `free` come from `kernel/alloc.c`
-(32 blocks, `-DMAX_BLOCK_COUNT=n`; 2-byte alignment, 8 in a host build). `alloc_info()` (`top mem`) prints it; `top` shows each
+The heap and the kernel's tables are the project's: `LETS_STORAGE()` once, at file scope in main.c
+(see "Limits"); `ALLOC_INIT_HEAP(size)` is the same with LETS's table sizes. `malloc` / `free` come
+from `kernel/alloc.c` (32 blocks by default; 2-byte alignment, 8 in a host build). `alloc_info()` (`top mem`) prints it; `top` shows each
 task's share.
 
 ## stdout and the shell
@@ -138,9 +139,31 @@ them, and sets `-DLETS_WDT_NO_TRAPS` if it defines `TRAPS_halt_on_error()` itsel
 
 ## Limits
 
-LETS must run on 64 KB of program memory and 8 KB of RAM. A board sets what it needs with
-`TASKS_MAX_COUNT`, `MAX_BLOCK_COUNT`, `VFS_NODES_MAX` and `VFS_FDS_MAX`, and a PIC24FJ64GP202
-build is the one to check against. `top mem` shows what a board really uses.
+LETS must run on 64 KB of program memory and 8 KB of RAM, and a PIC24FJ64GP202 build is the one
+to check against. LETS has no table size built in: a board sets what it needs in its main.c, once,
+at file scope (`kernel/storage.h`, included by `kernel/alloc.h`):
+
+```c
+// tasks, nodes, handles, dirs, heap blocks (0: LETS's size), heap bytes (0: 2048)
+LETS_STORAGE(20, 60, 28, 0, 256, 11776);
+```
+
+A 0 is LETS's default: 16 tasks (`TASKS_MAX_COUNT`), 24 nodes (`VFS_NODES_MAX`), 8 handles
+(`VFS_FDS_MAX`), 8 directories (`VFS_DIRS_MAX`; 6 with `VFS_NO_TFS`, +1 with /proc), 32 heap blocks
+(`MAX_BLOCK_COUNT`), 2048 B of heap (`ALLOC_HEAP_DEFAULT`). `ALLOC_INIT_HEAP(bytes)` is
+`LETS_STORAGE(0, 0, 0, 0, 0, bytes)`, so a project from before keeps building: its old `-D` size
+flags still set these defaults until it moves them into `LETS_STORAGE()` and drops them. Out of range
+sizes (more than 127 tasks, 120 handles or 120 directories) stop the build at the macro.
+
+The macro defines the tables (`task_table[]` with its attribute: `persistent` / `.noinit` with
+`LETS_WDT`, so a hung task is still named after the reset), and the library reaches them as extern
+arrays with their sizes as constants (`task_table_max`, `vfs_nodes_max`, `vfs_fds_max`,
+`vfs_dirs_max`, `alloc_blocks_max`, `alloc_heap_length`): one library build for every size, no
+default storage left in the image on any toolchain (no weak symbols, no `--gc-sections` needed).
+Board code that loops over the task table uses `task_table_max`, not `TASKS_MAX_COUNT` (now only
+the default). It costs some code over constant sizes: on XC16 -O1 +450 B on the PIC24FJ64GP202
+reference (62,073 -> 62,526 B, RAM the same), +600 B on a PIC24FJ1024GA606 board. `top mem` shows
+what a board really uses.
 
 ## UART
 

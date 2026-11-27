@@ -20,20 +20,11 @@
 #define TASK_FAULT_MAGIC 0x4C57u
 #define TASK_NONE	 0xFFu /* no slot */
 
-/* kept across a reset: not cleared at start-up */
-#if defined(__XC16__)
-#define TASK_NOINIT __attribute__((persistent))
-#elif defined(__arm__)
-#define TASK_NOINIT __attribute__((section(".noinit")))
-#else
-#define TASK_NOINIT
-#endif
-
 /*
  * Kept across a reset: the slots of a fault (their names are in the task table, which is
  * kept too), and the slot running now, which names the task after a hang.
  */
-static TASK_NOINIT struct {
+static LETS_NOINIT struct {
 	uint16_t magic; /* TASK_FAULT_MAGIC: kind, code, task and by are set */
 	uint16_t code;
 	uint8_t kind;
@@ -42,16 +33,15 @@ static TASK_NOINIT struct {
 	uint8_t run; /* the slot being called, TASK_NONE between calls */
 } task_wdt;
 
-static TASK_NOINIT task_t tasks[TASKS_MAX_COUNT];
 static task_fault_t task_fault_last; /* what it held at start-up */
 static bool task_wdt_late;	     /* a watched task was late: no more kicks */
 static uint8_t task_hog = TASK_NONE; /* the longest call since the last check ... */
 static uint32_t task_hog_us;	     /* ... and how long it took */
 static uint32_t task_call_start;     /* when the running task's call began */
 static bool task_call_busy;	     /* it called task_busy() */
-#else
-static task_t tasks[TASKS_MAX_COUNT];
 #endif
+
+/* the task table, task_table[] and task_table_max, is the project's: LETS_STORAGE() in its main.c */
 
 static uint32_t task_loop_time = 0; /* duration of the last loop, in us */
 static int current = -1; /* index of the running task, -1 outside a task */
@@ -83,9 +73,9 @@ static void task_set_name(task_t *t, const char *name)
 /* frees the slot and every heap block the task owns */
 static void task_release(int i)
 {
-	task_streams_t s = tasks[i].streams;
+	task_streams_t s = task_table[i].streams;
 
-	tasks[i].state = TASK_UNUSED;
+	task_table[i].state = TASK_UNUSED;
 
 	alloc_free_owner(i);
 
@@ -126,7 +116,7 @@ void task_initialize(uint64_t (*handle)(void))
 			task_fault_last.code = task_wdt.code;
 			slot = task_wdt.task;
 			by = task_wdt.by;
-		} else if (task_reason == TASK_RESET_WATCHDOG && task_wdt.run < TASKS_MAX_COUNT) {
+		} else if (task_reason == TASK_RESET_WATCHDOG && task_wdt.run < (int)task_table_max) {
 			task_fault_last.kind = TASK_FAULT_HANG; /* no record: the loop never got back */
 			task_fault_last.code = 0;
 			slot = task_wdt.run;
@@ -135,13 +125,13 @@ void task_initialize(uint64_t (*handle)(void))
 		task_fault_last.task[0] = '\0';
 		task_fault_last.by[0] = '\0';
 
-		if (slot < TASKS_MAX_COUNT) {
-			memcpy(task_fault_last.task, tasks[slot].info.name, TASK_NAME_SIZE);
+		if (slot < (int)task_table_max) {
+			memcpy(task_fault_last.task, task_table[slot].info.name, TASK_NAME_SIZE);
 			task_fault_last.task[TASK_NAME_SIZE - 1] = '\0';
 		}
 
-		if (by < TASKS_MAX_COUNT && by != slot) {
-			memcpy(task_fault_last.by, tasks[by].info.name, TASK_NAME_SIZE);
+		if (by < (int)task_table_max && by != slot) {
+			memcpy(task_fault_last.by, task_table[by].info.name, TASK_NAME_SIZE);
 			task_fault_last.by[TASK_NAME_SIZE - 1] = '\0';
 		}
 
@@ -158,8 +148,8 @@ void task_initialize(uint64_t (*handle)(void))
 	/* what is above the stack pointer now: task_stack() reads how far it was used */
 	port_stack_init();
 
-	for (int i = 0; i < TASKS_MAX_COUNT; i++) {
-		task_t *t = &tasks[i];
+	for (int i = 0; i < (int)task_table_max; i++) {
+		task_t *t = &task_table[i];
 
 		t->state = TASK_UNUSED;
 	}
@@ -176,7 +166,7 @@ uint64_t task_get_system_time(void)
 
 task_t *task_get_data(void)
 {
-	return tasks;
+	return task_table;
 }
 
 int task_get_current(void)
@@ -186,19 +176,19 @@ int task_get_current(void)
 
 task_streams_t *task_streams(void)
 {
-	return (current >= 0 && current < (int)TASKS_MAX_COUNT) ? &tasks[current].streams : &task_main;
+	return (current >= 0 && current < (int)task_table_max) ? &task_table[current].streams : &task_main;
 }
 
 bool task_stopping(void)
 {
-	return current >= 0 && current < (int)TASKS_MAX_COUNT && tasks[current].state == TASK_STOPPING;
+	return current >= 0 && current < (int)task_table_max && task_table[current].state == TASK_STOPPING;
 }
 
 void *task_alloc(size_t size)
 {
 	void *p = malloc(size);
 
-	if (p != NULL && current >= 0 && current < (int)TASKS_MAX_COUNT) {
+	if (p != NULL && current >= 0 && current < (int)task_table_max) {
 		alloc_change_owner(p, current);
 	}
 
@@ -209,8 +199,8 @@ int task_count(void)
 {
 	int count = 0;
 
-	for (int i = 0; i < TASKS_MAX_COUNT; i++) {
-		task_t *t = &tasks[i];
+	for (int i = 0; i < (int)task_table_max; i++) {
+		task_t *t = &task_table[i];
 
 		if (t->state == TASK_UNUSED) {
 			continue;
@@ -225,7 +215,7 @@ int task_count(void)
 /* stops the task in slot @p i: 0, or -1 when there is none (or it is stopping already) */
 static inline __attribute__((always_inline)) int task_stop_slot(int i)
 {
-	task_t *t = &tasks[i];
+	task_t *t = &task_table[i];
 
 	if (t->state == TASK_UNUSED || t->state == TASK_STOPPING) {
 		return -1;
@@ -248,8 +238,8 @@ static int task_stop_match(const char *name, const void *arg, bool any)
 		return -1;
 	}
 
-	for (int i = 0; i < TASKS_MAX_COUNT; i++) {
-		task_t *t = &tasks[i];
+	for (int i = 0; i < (int)task_table_max; i++) {
+		task_t *t = &task_table[i];
 
 		if (t->state == TASK_UNUSED || t->state == TASK_STOPPING) {
 			continue;
@@ -267,8 +257,8 @@ static int task_stop_match(const char *name, const void *arg, bool any)
 
 void task_wake(int slot)
 {
-	if (slot >= 0 && slot < (int)TASKS_MAX_COUNT && tasks[slot].state == TASK_SLEEPING) {
-		tasks[slot].state = TASK_RUNNING;
+	if (slot >= 0 && slot < (int)task_table_max && task_table[slot].state == TASK_SLEEPING) {
+		task_table[slot].state = TASK_RUNNING;
 	}
 }
 
@@ -277,12 +267,12 @@ int kill(pid_t pid, int sig)
 {
 	errno = ESRCH;
 
-	if (pid < 0 || pid >= (pid_t)TASKS_MAX_COUNT) {
+	if (pid < 0 || pid >= (pid_t)task_table_max) {
 		return -1;
 	}
 
 	if (sig == 0) {
-		return (tasks[pid].state == TASK_UNUSED || tasks[pid].state == TASK_STOPPING) ? -1 : 0;
+		return (task_table[pid].state == TASK_UNUSED || task_table[pid].state == TASK_STOPPING) ? -1 : 0;
 	}
 
 	return task_stop_slot((int)pid);
@@ -304,8 +294,8 @@ task_t *task_create(const char *name, int (*entry)(void *arg, uint64_t system_ti
 		return NULL;
 	}
 
-	for (int i = 0; i < TASKS_MAX_COUNT; i++) {
-		task_t *t = &tasks[i];
+	for (int i = 0; i < (int)task_table_max; i++) {
+		task_t *t = &task_table[i];
 
 		if (t->state != TASK_UNUSED) {
 			continue;
@@ -374,7 +364,7 @@ static void task_fault_save(uint8_t kind, uint16_t code, int slot, uint8_t by)
 {
 	task_wdt.kind = kind;
 	task_wdt.code = code;
-	task_wdt.task = (slot >= 0 && slot < (int)TASKS_MAX_COUNT) ? (uint8_t)slot : TASK_NONE;
+	task_wdt.task = (slot >= 0 && slot < (int)task_table_max) ? (uint8_t)slot : TASK_NONE;
 	task_wdt.by = by;
 	task_wdt.magic = TASK_FAULT_MAGIC;
 }
@@ -390,8 +380,8 @@ static bool task_wdt_check(uint32_t now)
 	task_hog = TASK_NONE;
 	task_hog_us = 0;
 
-	for (int i = 0; i < TASKS_MAX_COUNT; i++) {
-		task_t *t = &tasks[i];
+	for (int i = 0; i < (int)task_table_max; i++) {
+		task_t *t = &task_table[i];
 		uint32_t since = t->alive;
 
 		if (t->state == TASK_UNUSED || t->state == TASK_STOPPING || t->deadline == 0) {
@@ -423,8 +413,8 @@ static bool task_wdt_check(uint32_t now)
 int task_watch(task_t *t, uint16_t deadline_ms)
 {
 #if LETS_WDT
-	if (t == NULL && current >= 0 && current < (int)TASKS_MAX_COUNT) {
-		t = &tasks[current];
+	if (t == NULL && current >= 0 && current < (int)task_table_max) {
+		t = &task_table[current];
 	}
 
 	if (t == NULL || t->state == TASK_UNUSED) {
@@ -446,8 +436,8 @@ int task_watch(task_t *t, uint16_t deadline_ms)
 void task_alive(void)
 {
 #if LETS_WDT
-	if (current >= 0 && current < (int)TASKS_MAX_COUNT) {
-		tasks[current].alive = (uint32_t)task_get_system_time();
+	if (current >= 0 && current < (int)task_table_max) {
+		task_table[current].alive = (uint32_t)task_get_system_time();
 	}
 #endif
 }
@@ -455,14 +445,14 @@ void task_alive(void)
 void task_busy(void)
 {
 #if LETS_WDT
-	if (current >= 0 && current < (int)TASKS_MAX_COUNT) {
+	if (current >= 0 && current < (int)task_table_max) {
 		uint32_t now = (uint32_t)task_get_system_time();
 
 		if (task_wdt_late || now - task_call_start > LETS_WDT_BUSY_MS * 1000ul) {
 			return; /* late already, or far too long: a hang, let the watchdog fire */
 		}
 
-		tasks[current].alive = now;
+		task_table[current].alive = now;
 		task_call_busy = true;
 	}
 #endif
@@ -540,8 +530,8 @@ void tasks_start(void)
 
 #if LETS_WDT
 	/* the boot (rc) may have taken long: a ready task waits from now */
-	for (int i = 0; i < TASKS_MAX_COUNT; i++) {
-		tasks[i].alive = (uint32_t)now;
+	for (int i = 0; i < (int)task_table_max; i++) {
+		task_table[i].alive = (uint32_t)now;
 	}
 
 	port_wdt_start(LETS_WDT_MS);
@@ -576,8 +566,8 @@ void tasks_start(void)
 		}
 #endif
 
-		for (current = 0; current < TASKS_MAX_COUNT; current++) {
-			task_t *t = &tasks[current];
+		for (current = 0; current < (int)task_table_max; current++) {
+			task_t *t = &task_table[current];
 
 			if (t->state == TASK_UNUSED) {
 				continue;
@@ -621,8 +611,8 @@ void tasks_start(void)
 
 			if (task_call_busy) {
 				/* a long call that kept the watchdog quiet: the others wait from now */
-				for (int i = 0; i < TASKS_MAX_COUNT; i++) {
-					tasks[i].alive = end;
+				for (int i = 0; i < (int)task_table_max; i++) {
+					task_table[i].alive = end;
 				}
 			}
 #endif

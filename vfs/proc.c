@@ -291,7 +291,7 @@ static void proc_mem(proc_text_t *l)
 	proc_put(l, " B\nblocks ");
 	proc_uint(l, count, 0, ' ');
 	proc_put(l, "/");
-	proc_uint(l, (uint32_t)MAX_BLOCK_COUNT, 0, ' ');
+	proc_uint(l, (uint32_t)alloc_blocks_max, 0, ' ');
 	proc_put(l, " largest free ");
 	proc_uint(l, (uint32_t)largest, 0, ' ');
 	proc_put(l, " B\n");
@@ -317,7 +317,7 @@ static void proc_mem(proc_text_t *l)
 	proc_uint(l, (uint32_t)LETS_WDT_DEFAULT_MS, 0, ' ');
 	proc_put(l, " ms");
 
-	for (int i = 0; i < TASKS_MAX_COUNT; i++) {
+	for (int i = 0; i < (int)task_table_max; i++) {
 		/* the ones that check in (task_watch()), and the ones not watched */
 		if (t[i].state != TASK_UNUSED && (t[i].deadline & TASK_WATCH_ALIVE)) {
 			proc_put(l, "\n  ");
@@ -346,7 +346,7 @@ static int proc_line(proc_text_t *t, unsigned int line)
 		proc_stat(t);
 	} else if (line == 1u) {
 		proc_meminfo(t);
-	} else if (k >= TASKS_MAX_COUNT) {
+	} else if (k >= task_table_max) {
 		return -1;
 	} else if (tasks[k].state != TASK_UNUSED) {
 		proc_row(t, (uint8_t)k, &tasks[k]);
@@ -387,7 +387,7 @@ static void proc_mounts(proc_text_t *t)
 {
 	char path[VFS_PATH_MAX];
 
-	for (int i = VFS_DIR_FIRST; i < VFS_DIR_FIRST + (int)VFS_DIRS_MAX; i++) {
+	for (int i = VFS_DIR_FIRST; i < VFS_DIR_FIRST + (int)vfs_dirs_max; i++) {
 		const vfs_fs_type_t *type;
 		void *fs = vfs_mount_get((uint8_t)i, &type);
 
@@ -476,7 +476,7 @@ static int proc_info(void *fs, const char *name, vfs_info_t *info)
 	int line = proc_name(name);
 
 	if (!proc_counted(name) &&
-	    (line < 0 || (line >= 2 && (line - 2 >= (int)TASKS_MAX_COUNT ||
+	    (line < 0 || (line >= 2 && (line - 2 >= (int)task_table_max ||
 					task_get_data()[line - 2].state == TASK_UNUSED)))) {
 		return -1;
 	}
@@ -496,7 +496,7 @@ static int proc_dir(void *fs, uint16_t *index, char *name, vfs_info_t *info)
 
 		if (i < 4u) {
 			strcpy(name, files[i]);
-		} else if (i < 4u + TASKS_MAX_COUNT) {
+		} else if (i < 4u + task_table_max) {
 			unsigned int k = i - 4u;
 
 			name[0] = (char)('0' + k / 10u);

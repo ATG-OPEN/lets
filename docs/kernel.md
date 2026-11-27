@@ -27,7 +27,19 @@ hardware timer. Read the counter, then the timer, and repeat until the counter
 has not changed. Otherwise time jumps back when the overflow interrupt lands
 between the two reads.
 
-The heap is declared once per project: `ALLOC_INIT_HEAP(size);`.
+The kernel's tables and its heap are the project's, defined once at file scope in main.c
+(`kernel/storage.h`, included by `kernel/alloc.h`):
+
+```c
+// tasks, nodes, handles, dirs, heap blocks (0: LETS's size), heap bytes (0: 2048)
+LETS_STORAGE(20, 60, 28, 0, 256, 11776);
+```
+
+A 0 takes LETS's default (16 tasks, 24 nodes, 8 handles, 8 directories (6 without tfs, +1 with
+/proc), 32 heap blocks, 2048 B heap). `ALLOC_INIT_HEAP(size)` is `LETS_STORAGE(0, 0, 0, 0, 0, size)`.
+The library reaches the tables as `task_table[]`, `vfs_nodes[]`, `vfs_fds[]`, `vfs_dirs[]`,
+`alloc_blocks[]`, `alloc_heap[]`, with their sizes `task_table_max`, `vfs_nodes_max`, ...: one build of
+LETS serves every size, and no size is a build flag.
 
 ## Tasks
 
@@ -112,7 +124,7 @@ and two stores per task call. The hardware is the port's: `port_wdt_start(ms)`,
 
 ## Memory
 
-- `malloc` / `free` use a fixed heap with 32 blocks (`-DMAX_BLOCK_COUNT=n`) and 2-byte alignment
+- `malloc` / `free` use a fixed heap with 32 blocks (`LETS_STORAGE()`) and 2-byte alignment
   (8 in a host build).
 - New blocks have no owner. `task_create` gives `args` to the new task, and
   `kill` or a negative return frees every block that task owns. `task_alloc()` is `malloc` for
@@ -148,9 +160,9 @@ vfs_register_app("/opt/name", execute);          // an application: /opt
   Without it, it is for a program: whole lines in, replies out, no echo.
 - stdout is line buffered (128 B); a line is sent on `\n`, or when another task's stdout
   needs the buffer.
-- The table has `VFS_NODES_MAX` entries (24, set more with `-D`). The built-in commands are in
+- The table has `vfs_nodes_max` entries (24, set more with `LETS_STORAGE()`). The built-in commands are in
   flash and take none.
-- A handle is an entry of a table of `VFS_FDS_MAX` (8, set more with `-D`), for devices and files
+- A handle is an entry of a table of `vfs_fds_max` (8, set more with `LETS_STORAGE()`), for devices and files
   alike: close what you open. `O_RDONLY` can't write and `O_WRONLY` can't read, so a device you
   do both on is `O_RDWR`. A handle has its own read position, and its node's close handler runs
   at the last close of it. A task holds its streams open, so they outlive whoever made them.

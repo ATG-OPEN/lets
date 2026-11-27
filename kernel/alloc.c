@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 ATG */
 
 /*
- * Heap: a table of blocks over the static buffer from ALLOC_INIT_HEAP().
+ * Heap: a table of blocks over the static buffer, both from LETS_STORAGE() (or ALLOC_INIT_HEAP()).
  * malloc() and free() replace the C library's; XC16 links them from the
  * sections named below.
  */
@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include <stdbool.h>
 
-static block_t blocks[MAX_BLOCK_COUNT];
+/* the block table, alloc_blocks[] and alloc_blocks_max, is the project's: LETS_STORAGE() in its main.c */
 
 /* -------------------------------------------------------------------------- */
 
@@ -31,8 +31,8 @@ static int alloc_find(void *ptr)
 		return -1;
 	}
 
-	for (int i = 0; i < MAX_BLOCK_COUNT; i++) {
-		if (blocks[i].size > 0 && blocks[i].offset == offset) {
+	for (int i = 0; i < (int)alloc_blocks_max; i++) {
+		if (alloc_blocks[i].size > 0 && alloc_blocks[i].offset == offset) {
 			return i;
 		}
 	}
@@ -42,9 +42,9 @@ static int alloc_find(void *ptr)
 
 static void alloc_release(int i)
 {
-	blocks[i].size = 0;
-	blocks[i].owner = ALLOC_OWNER_NONE;
-	blocks[i].offset = 0;
+	alloc_blocks[i].size = 0;
+	alloc_blocks[i].owner = ALLOC_OWNER_NONE;
+	alloc_blocks[i].offset = 0;
 }
 
 /* ----------------------- C library replacements --------------------------- */
@@ -63,8 +63,8 @@ void *__attribute__((__section__(".libc.malloc"))) malloc(size_t size)
 	/* a free entry in the block table */
 	int slot = -1;
 
-	for (int i = 0; i < MAX_BLOCK_COUNT; i++) {
-		if (blocks[i].size == 0) {
+	for (int i = 0; i < (int)alloc_blocks_max; i++) {
+		if (alloc_blocks[i].size == 0) {
 			slot = i;
 			break;
 		}
@@ -83,23 +83,23 @@ void *__attribute__((__section__(".libc.malloc"))) malloc(size_t size)
 	while (offset + size <= alloc_heap_length) {
 		bool conflict = false;
 
-		for (int i = 0; i < MAX_BLOCK_COUNT; i++) {
-			if (blocks[i].size == 0) {
+		for (int i = 0; i < (int)alloc_blocks_max; i++) {
+			if (alloc_blocks[i].size == 0) {
 				continue;
 			}
 
-			if (offset < blocks[i].offset + blocks[i].size &&
-			    blocks[i].offset < offset + size) {
-				offset = blocks[i].offset + blocks[i].size;
+			if (offset < alloc_blocks[i].offset + alloc_blocks[i].size &&
+			    alloc_blocks[i].offset < offset + size) {
+				offset = alloc_blocks[i].offset + alloc_blocks[i].size;
 				conflict = true;
 				break;
 			}
 		}
 
 		if (conflict == false) {
-			blocks[slot].owner = ALLOC_OWNER_NONE;
-			blocks[slot].offset = offset;
-			blocks[slot].size = size;
+			alloc_blocks[slot].owner = ALLOC_OWNER_NONE;
+			alloc_blocks[slot].offset = offset;
+			alloc_blocks[slot].size = size;
 
 			return (void *)&alloc_heap[offset];
 		}
@@ -125,8 +125,8 @@ size_t alloc_free_size(void)
 {
 	size_t used = 0;
 
-	for (int i = 0; i < MAX_BLOCK_COUNT; i++) {
-		used += blocks[i].size;
+	for (int i = 0; i < (int)alloc_blocks_max; i++) {
+		used += alloc_blocks[i].size;
 	}
 
 	return alloc_heap_length - used;
@@ -141,9 +141,9 @@ size_t alloc_get_owner_size(int owner)
 {
 	size_t total = 0;
 
-	for (int i = 0; i < MAX_BLOCK_COUNT; i++) {
-		if (blocks[i].size > 0 && blocks[i].owner == owner) {
-			total += blocks[i].size;
+	for (int i = 0; i < (int)alloc_blocks_max; i++) {
+		if (alloc_blocks[i].size > 0 && alloc_blocks[i].owner == owner) {
+			total += alloc_blocks[i].size;
 		}
 	}
 
@@ -158,8 +158,8 @@ int alloc_free_owner(int owner)
 
 	int count = 0;
 
-	for (int i = 0; i < MAX_BLOCK_COUNT; i++) {
-		if (blocks[i].size > 0 && blocks[i].owner == owner) {
+	for (int i = 0; i < (int)alloc_blocks_max; i++) {
+		if (alloc_blocks[i].size > 0 && alloc_blocks[i].owner == owner) {
 			alloc_release(i);
 			count++;
 		}
@@ -176,7 +176,7 @@ int alloc_change_owner(void *ptr, int newowner)
 		return -1;
 	}
 
-	blocks[i].owner = newowner;
+	alloc_blocks[i].owner = newowner;
 
 	return 0;
 }
@@ -188,9 +188,9 @@ void alloc_stats(size_t *in_use, unsigned int *blocks_used, size_t *largest_free
 	size_t used = 0;
 	unsigned count = 0;
 
-	for (int i = 0; i < MAX_BLOCK_COUNT; i++) {
-		if (blocks[i].size > 0) {
-			used += blocks[i].size;
+	for (int i = 0; i < (int)alloc_blocks_max; i++) {
+		if (alloc_blocks[i].size > 0) {
+			used += alloc_blocks[i].size;
 			count++;
 		}
 	}
@@ -205,17 +205,17 @@ void alloc_stats(size_t *in_use, unsigned int *blocks_used, size_t *largest_free
 	while (offset < alloc_heap_length) {
 		int next = -1;
 
-		for (int i = 0; i < MAX_BLOCK_COUNT; i++) {
-			if (blocks[i].size == 0 || blocks[i].offset < offset) {
+		for (int i = 0; i < (int)alloc_blocks_max; i++) {
+			if (alloc_blocks[i].size == 0 || alloc_blocks[i].offset < offset) {
 				continue;
 			}
 
-			if (next < 0 || blocks[i].offset < blocks[next].offset) {
+			if (next < 0 || alloc_blocks[i].offset < alloc_blocks[next].offset) {
 				next = i;
 			}
 		}
 
-		size_t end = (next < 0) ? alloc_heap_length : blocks[next].offset;
+		size_t end = (next < 0) ? alloc_heap_length : alloc_blocks[next].offset;
 
 		if (end - offset > largest) {
 			largest = end - offset;
@@ -225,7 +225,7 @@ void alloc_stats(size_t *in_use, unsigned int *blocks_used, size_t *largest_free
 			break;
 		}
 
-		offset = blocks[next].offset + blocks[next].size;
+		offset = alloc_blocks[next].offset + alloc_blocks[next].size;
 	}
 
 	*in_use = used;
@@ -241,6 +241,6 @@ void alloc_info(void)
 	alloc_stats(&used, &count, &largest);
 	printf("heap %u B used %u B free %u B\n", (unsigned)alloc_heap_length, (unsigned)used,
 	       (unsigned)(alloc_heap_length - used));
-	printf("blocks %u/%u largest free %u B\n", count, (unsigned)MAX_BLOCK_COUNT,
+	printf("blocks %u/%u largest free %u B\n", count, alloc_blocks_max,
 	       (unsigned)largest);
 }

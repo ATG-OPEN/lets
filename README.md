@@ -7,7 +7,7 @@ board can be configured, tested and driven over a serial line without reflashing
 
 - **Made to fit**: LETS must run on 64 KB of program memory and 8 KB of RAM. A PIC24FJ64GP202
   build is the reference: a change that does not fit there does not go in.
-- **Cooperative tasks**: 16 run-to-completion tasks (`-DTASKS_MAX_COUNT`); a task returns how
+- **Cooperative tasks**: 16 run-to-completion tasks (`LETS_STORAGE()` in main.c sets more); a task returns how
   long to sleep (ms). No stacks per task, no locks, nothing blocks. The scheduler feeds the
   watchdog, so a task that never returns resets the board; with `-DLETS_WDT=1` it watches every
   task: one kept waiting past its turn (`LETS_WDT_DEFAULT_MS`) or one that misses its own
@@ -92,10 +92,12 @@ tfs define `VFS_NO_TFS`; with it add `vfs/tfs.c`, `vfs/tfsvfs.c` and the memory 
 changes: `bin/tmp.c` -> `vfs/tmp.c`, `vfs/bin.c` -> `bin/bin.c`, `vfs/ed.c` -> `bin/ed.c`,
 `opt/tty.c` -> `port/pic24/tty.c`, `lib/uuid.c` -> `port/pic24/uuid.c`, `bin/sys.c` ->
 `vfs/sys.c` (and `bin/sys.h` -> `vfs/sys.h`), and adds `vfs/proc.c` and `kernel/clock.c`. MCC's
-`traps.c` may need the large code model once the image passes about 100 KB. Declare the heap once and boot:
+`traps.c` may need the large code model once the image passes about 100 KB. Define the kernel's tables and heap
+once (`LETS_STORAGE()`, `kernel/storage.h`: tasks, nodes, handles, directories, heap blocks, heap
+bytes; 0 is LETS's size; `ALLOC_INIT_HEAP(bytes)` is the same with every table at LETS's size) and boot:
 
 ```c
-ALLOC_INIT_HEAP(4096);
+LETS_STORAGE(20, 40, 24, 0, 128, 4096); // tasks, nodes, handles, dirs, heap blocks, heap B
 
 int main(void)
 {

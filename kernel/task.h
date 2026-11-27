@@ -39,7 +39,7 @@
 #include <unistd.h> /* pid_t: kill() */
 
 #ifndef TASKS_MAX_COUNT
-#define TASKS_MAX_COUNT 16u /**< Size of the task table: a project can set its own. */
+#define TASKS_MAX_COUNT 16u /**< Default size of the task table: LETS_STORAGE() sets a project's own. */
 #endif
 #define TASK_NAME_SIZE	16u /**< Name length, including the terminating 0. */
 
@@ -102,6 +102,25 @@ struct task {
 	uint32_t alive; /**< End of its last call (or its last task_alive()), in us, wraps. */
 #endif
 };
+
+/** RAM start-up does not clear: a `persistent` variable on XC16, `.noinit` on Cortex-M. */
+#if defined(__XC16__)
+#define LETS_NOINIT __attribute__((persistent))
+#elif defined(__arm__)
+#define LETS_NOINIT __attribute__((section(".noinit")))
+#else
+#define LETS_NOINIT
+#endif
+
+/** The task table's attribute: with LETS_WDT it is kept across a reset, to name a hung task. */
+#if LETS_WDT
+#define TASK_TABLE_NOINIT LETS_NOINIT
+#else
+#define TASK_TABLE_NOINIT
+#endif
+
+extern task_t task_table[];		 /**< The task table, from LETS_STORAGE() (kernel/storage.h). */
+extern const unsigned int task_table_max; /**< Its entries. */
 
 /** Why the chip last reset: task_reset_reason(). */
 typedef enum {
@@ -291,7 +310,7 @@ int reboot(int cmd) __attribute__((noreturn));
 /** @brief Runs the scheduler loop. Never returns. */
 void tasks_start(void);
 
-/** @brief Returns the task table (TASKS_MAX_COUNT entries), for `top`. */
+/** @brief Returns the task table (task_table_max entries), for `top`. */
 task_t *task_get_data(void);
 
 /** @brief Returns the index of the running task, or -1 outside a task. */

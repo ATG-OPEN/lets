@@ -11,12 +11,13 @@
  * usually outlives it; a task owns the argument it was given and what it got
  * from task_alloc().
  *
- * The heap is declared once in the application:
+ * The heap and the block table are the project's, defined once in its main.c by
+ * LETS_STORAGE() (kernel/storage.h) with the kernel's other tables:
  * @code
- * ALLOC_INIT_HEAP(4096);    // in main.c: a 4 KiB heap
+ * LETS_STORAGE(0, 0, 0, 0, 0, 4096);    // in main.c: a 4 KiB heap, the other sizes LETS's
  * @endcode
  *
- * Allocation is first fit over at most MAX_BLOCK_COUNT blocks; sizes are
+ * Allocation is first fit over at most alloc_blocks_max blocks; sizes are
  * rounded up to ALLOC_ALIGN (2 bytes on the MCU, where odd word addresses
  * trap; 8 in a host build).
  */
@@ -39,18 +40,19 @@
 #endif
 
 /**
- * @brief Defines the heap buffer. Use exactly once, in one C file.
- * @param SIZE Heap size in bytes.
+ * @brief The kernel's storage with LETS's sizes and a heap of @p SIZE bytes: the same as
+ * LETS_STORAGE(0, 0, 0, 0, 0, SIZE) (kernel/storage.h). Use exactly once, in main.c.
  */
-#define ALLOC_INIT_HEAP(SIZE)                                              \
-	uint8_t alloc_heap[(SIZE)] __attribute__((aligned(ALLOC_ALIGN))); \
-	const size_t alloc_heap_length = (SIZE)
+#define ALLOC_INIT_HEAP(SIZE) LETS_STORAGE(0, 0, 0, 0, 0, (SIZE))
 
-extern uint8_t alloc_heap[];	       /**< The heap, from ALLOC_INIT_HEAP(). */
+extern uint8_t alloc_heap[];	       /**< The heap, from LETS_STORAGE(). */
 extern const size_t alloc_heap_length; /**< Its size in bytes. */
 
+#ifndef ALLOC_HEAP_DEFAULT
+#define ALLOC_HEAP_DEFAULT 2048u /**< Heap bytes when LETS_STORAGE() is given 0. */
+#endif
 #ifndef MAX_BLOCK_COUNT
-#define MAX_BLOCK_COUNT	 32u  /**< Most blocks allocated at the same time: a project can set its own. */
+#define MAX_BLOCK_COUNT	 32u  /**< Default most blocks allocated at the same time (LETS_STORAGE()). */
 #endif
 #define ALLOC_OWNER_NONE (-1) /**< Owner of a block no task owns. */
 
@@ -61,10 +63,13 @@ typedef struct {
 	size_t size;   /**< Size in bytes; 0 marks an unused entry. */
 } block_t;
 
+extern block_t alloc_blocks[];		   /**< The block table, from LETS_STORAGE(). */
+extern const unsigned int alloc_blocks_max; /**< Its entries. */
+
 /** @brief Returns the free bytes (the sum of all gaps). */
 size_t alloc_free_size(void);
 
-/** @brief Returns the heap size given to ALLOC_INIT_HEAP(). */
+/** @brief Returns the heap size given to LETS_STORAGE(). */
 size_t alloc_heap_size(void);
 
 /** @brief Returns the bytes owned by task @p owner. */
@@ -87,5 +92,7 @@ void alloc_stats(size_t *in_use, unsigned int *blocks_used, size_t *largest_free
 
 /** @brief Prints a summary: used, free, block count, largest free gap. */
 void alloc_info(void);
+
+#include "storage.h" /* LETS_STORAGE(), which ALLOC_INIT_HEAP() is */
 
 #endif /* ALLOC_H */

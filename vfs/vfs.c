@@ -38,17 +38,10 @@ static bool vfs_node_busy(int node);
 
 static const vfs_handler_t vfs_blk_handlers; /* defined with the block devices */
 
-/* a directory, or a mount point when fs is set */
-typedef struct {
-	char name[VFS_DIR_NAME];     /* empty: a free entry */
-	uint8_t parent;		     /* directory id */
-	const vfs_fs_type_t *type;   /* the type of the file system mounted here */
-	void *fs;		     /* the file system mounted here, or NULL */
-} vfs_dir_t;
 
 static vfs_fs_type_t *vfs_types; /* registered file system types */
 
-static vfs_dir_t vfs_dirs[VFS_DIRS_MAX];
+/* the tables vfs_dirs[] and vfs_fds[] are the project's: LETS_STORAGE() in its main.c */
 
 /* -------------------------------------------------------------------------- */
 /* nodes */
@@ -91,7 +84,7 @@ static vfs_dir_t *vfs_dir(uint8_t dir)
 {
 	unsigned int k = (unsigned int)dir - VFS_DIR_FIRST;
 
-	if (dir < VFS_DIR_FIRST || k >= VFS_DIRS_MAX || vfs_dirs[k].name[0] == '\0') {
+	if (dir < VFS_DIR_FIRST || k >= vfs_dirs_max || vfs_dirs[k].name[0] == '\0') {
 		return NULL;
 	}
 
@@ -120,7 +113,7 @@ static void vfs_drop(int i)
 /* the node named @name in @dir, -1 if none */
 static int vfs_child(uint8_t dir, const char *name)
 {
-	for (int i = 0; i < VFS_NODES_MAX; i++) {
+	for (int i = 0; i < (int)vfs_nodes_max; i++) {
 		if (vfs_used(i) && vfs_parent(vfs_at(i)) == dir &&
 		    strcmp(vfs_name(vfs_at(i)), name) == 0) {
 			return i;
@@ -141,7 +134,7 @@ static int vfs_subdir(uint8_t dir, const char *name)
 		return VFS_DEV;
 	}
 
-	for (unsigned int k = 0; k < VFS_DIRS_MAX; k++) {
+	for (unsigned int k = 0; k < vfs_dirs_max; k++) {
 		if (vfs_dirs[k].name[0] != '\0' && vfs_dirs[k].parent == dir &&
 		    strcmp(vfs_dirs[k].name, name) == 0) {
 			return (int)(VFS_DIR_FIRST + k);
@@ -153,13 +146,13 @@ static int vfs_subdir(uint8_t dir, const char *name)
 
 static bool vfs_dir_empty(uint8_t dir)
 {
-	for (int i = 0; i < VFS_NODES_MAX; i++) {
+	for (int i = 0; i < (int)vfs_nodes_max; i++) {
 		if (vfs_used(i) && vfs_parent(vfs_at(i)) == dir) {
 			return false;
 		}
 	}
 
-	for (unsigned int k = 0; k < VFS_DIRS_MAX; k++) {
+	for (unsigned int k = 0; k < vfs_dirs_max; k++) {
 		if (vfs_dirs[k].name[0] != '\0' && vfs_dirs[k].parent == dir) {
 			return false;
 		}
@@ -216,7 +209,7 @@ static int vfs_dir_add(uint8_t dir, const char *name)
 		return -1;
 	}
 
-	for (unsigned int k = 0; k < VFS_DIRS_MAX; k++) {
+	for (unsigned int k = 0; k < vfs_dirs_max; k++) {
 		if (vfs_dirs[k].name[0] == '\0') {
 			strcpy(vfs_dirs[k].name, name);
 			vfs_dirs[k].parent = dir;
@@ -320,7 +313,7 @@ int vfs_resolve(const char *path, vfs_path_t *p)
 		/* a bare name: any plain node, from anywhere */
 		bool bare = (strchr(path, '/') == NULL);
 
-		for (int i = 0; c < 0 && bare && i < VFS_NODES_MAX; i++) {
+		for (int i = 0; c < 0 && bare && i < (int)vfs_nodes_max; i++) {
 			if (vfs_used(i) && !vfs_prefixed(vfs_at(i)) &&
 			    strcmp(vfs_at(i)->name, p->name) == 0) {
 				c = i;
@@ -396,8 +389,8 @@ int chdir(const char *path)
 
 int vfs_dir_read(uint8_t dir, uint16_t *index, vfs_dirent_t *e)
 {
-	const uint16_t nodes = VFS_VIRTUAL + VFS_DIRS_MAX; /* where the nodes start */
-	const uint16_t commands = nodes + VFS_NODES_MAX;
+	const uint16_t nodes = VFS_VIRTUAL + vfs_dirs_max; /* where the nodes start */
+	const uint16_t commands = nodes + vfs_nodes_max;
 	const uint16_t files = commands + (uint16_t)vfs_commands_count;
 
 	if (index == NULL || e == NULL || !vfs_dir_ok(dir)) {
@@ -740,7 +733,7 @@ int remove(const char *path)
 		/* who was in it moves up, as nothing can be there any more */
 		task_t *t = task_get_data();
 
-		for (unsigned int i = 0; i < TASKS_MAX_COUNT; i++) {
+		for (unsigned int i = 0; i < task_table_max; i++) {
 			if (t[i].streams.cwd == p.dir) {
 				t[i].streams.cwd = d->parent;
 			}
@@ -922,7 +915,7 @@ int vfs_sync(void)
 
 	vfs_stdout_flush();
 
-	for (int i = 0; i < VFS_NODES_MAX; i++) {
+	for (int i = 0; i < (int)vfs_nodes_max; i++) {
 		vfs_blk_t *b = vfs_at(i)->args;
 
 		if (vfs_used(i) && vfs_at(i)->handlers == &vfs_blk_handlers && b->sync != NULL &&
@@ -936,7 +929,7 @@ int vfs_sync(void)
 
 const char *vfs_blk_name(const vfs_blk_t *blk)
 {
-	for (int i = 0; i < VFS_NODES_MAX; i++) {
+	for (int i = 0; i < (int)vfs_nodes_max; i++) {
 		if (vfs_used(i) && vfs_at(i)->args == blk && vfs_at(i)->handlers == &vfs_blk_handlers) {
 			return vfs_name(vfs_at(i));
 		}
@@ -958,39 +951,22 @@ vfs_blk_t *vfs_blk_get(const char *path)
 }
 
 /* -------------------------------------------------------------------------- */
-/* handles: a table of what is open, devices and files alike */
-
-typedef struct {
-	const vfs_fs_type_t *type; /* a file: its file system's type; NULL: a node */
-	void *fs;		   /* the file system */
-	void *object;		   /* what the type's open() returned, or the node */
-	unsigned int position;	   /* a node's read position */
-	uint8_t holders;	   /* 0: a free entry */
-	uint8_t flags;		   /* open()'s access mode, and VFS_FD_PEER */
-#if VFS_FD_TASK
-	int8_t task; /* the task that opened it (-1: main()) */
-#endif
-#if VFS_POLL
-	int8_t waiter;	/* a task poll() wakes when it gets ready, -1: none */
-	uint8_t events; /* what it waits for */
-#endif
-} vfs_fd_t;
+/* handles: a table of what is open, devices and files alike (vfs_fd_t: vfs.h) */
 
 #define VFS_FD_PEER 0x80u /* the driver saw a new peer (vfs_peer_new()), not asked yet */
 
-static vfs_fd_t vfs_fds[VFS_FDS_MAX];
 static int8_t vfs_fd_served = -1; /* the handle a node's handler is called for */
 
 static vfs_fd_t *vfs_fd(int handle)
 {
 	int k = handle - VFS_FD_FIRST;
 
-	return (k >= 0 && k < (int)VFS_FDS_MAX && vfs_fds[k].holders > 0) ? &vfs_fds[k] : NULL;
+	return (k >= 0 && k < (int)vfs_fds_max && vfs_fds[k].holders > 0) ? &vfs_fds[k] : NULL;
 }
 
 static int vfs_fd_new(const vfs_fs_type_t *type, void *fs, void *object, int flags)
 {
-	for (unsigned int k = 0; k < VFS_FDS_MAX; k++) {
+	for (unsigned int k = 0; k < vfs_fds_max; k++) {
 		vfs_fd_t *f = &vfs_fds[k];
 
 		if (f->holders == 0) {
@@ -1029,7 +1005,7 @@ static vfs_node_t *vfs_fd_serve(int handle)
 
 static bool vfs_node_busy(int node)
 {
-	for (unsigned int k = 0; k < VFS_FDS_MAX; k++) {
+	for (unsigned int k = 0; k < vfs_fds_max; k++) {
 		if (vfs_fds[k].holders > 0 && vfs_fds[k].type == NULL &&
 		    vfs_fds[k].object == vfs_at(node)) {
 			return true;
@@ -1041,7 +1017,7 @@ static bool vfs_node_busy(int node)
 
 bool vfs_device_open(const void *args)
 {
-	for (int i = 0; i < VFS_NODES_MAX; i++) {
+	for (int i = 0; i < (int)vfs_nodes_max; i++) {
 		if (vfs_used(i) && vfs_at(i)->args == args && vfs_node_busy(i)) {
 			return true;
 		}
@@ -1238,7 +1214,7 @@ int vfs_fd_close(int handle)
  * opened and did not close is closed */
 void vfs_task_end(int slot)
 {
-	for (unsigned int k = 0; k < VFS_FDS_MAX; k++) {
+	for (unsigned int k = 0; k < vfs_fds_max; k++) {
 		vfs_fd_t *f = &vfs_fds[k];
 
 #if VFS_POLL
@@ -1306,7 +1282,7 @@ int poll(struct pollfd *fds, nfds_t n, int timeout)
 /* the kernel, once a loop: a task that waits for a handle that got ready runs again */
 void vfs_poll_wake(void)
 {
-	for (unsigned int k = 0; k < VFS_FDS_MAX; k++) {
+	for (unsigned int k = 0; k < vfs_fds_max; k++) {
 		int8_t slot = vfs_fds[k].waiter;
 
 		if (slot >= 0 && vfs_fd_ready(VFS_FD_FIRST + (int)k, vfs_fds[k].events) != 0) {
@@ -1446,7 +1422,7 @@ int mount(const char *source, const char *path, const char *type, unsigned long 
 
 	base = (base == NULL) ? source : base + 1;
 
-	for (unsigned int k = 0; k < VFS_DIRS_MAX; k++) {
+	for (unsigned int k = 0; k < vfs_dirs_max; k++) {
 		if (vfs_dirs[k].name[0] != '\0' && vfs_dirs[k].fs != NULL && vfs_dirs[k].type == t &&
 		    strcmp(t->source(vfs_dirs[k].fs), base) == 0) {
 			return -1;
@@ -1501,7 +1477,7 @@ int umount(const char *path)
 		return -1;
 	}
 
-	for (unsigned int k = 0; k < VFS_FDS_MAX; k++) {
+	for (unsigned int k = 0; k < vfs_fds_max; k++) {
 		if (vfs_fds[k].holders > 0 && vfs_fds[k].fs == d->fs) {
 			return -1; /* a file is open */
 		}
@@ -1556,7 +1532,7 @@ int vfs_initialize(void)
 {
 	vfs_nodes_clear();
 	task_streams()->cwd = VFS_ROOT;
-	memset(vfs_dirs, 0, sizeof(vfs_dirs));
+	memset(vfs_dirs, 0, vfs_dirs_max * sizeof(vfs_dirs[0]));
 
 	if (vfs_mkdir("/opt") < 0 || vfs_mkdir("/tmp") < 0 || vfs_mkdir("/mnt") < 0) {
 		return -1;

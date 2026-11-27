@@ -27,7 +27,7 @@
  * the plain nodes; a node in any other directory carries that directory in
  * the first byte of its name (0x80 | the directory's id, so such names have
  * 14 characters). Directories and mount points are in a table of their own
- * (VFS_DIRS_MAX), and handles in a table of open files (VFS_FDS_MAX), devices
+ * (vfs_dirs), and handles in a table of open files (vfs_fds), devices
  * and files alike, so neither takes a node. The built-in commands are in flash
  * (vfs_commands), listed in /bin, and take no node either.
  *
@@ -35,9 +35,9 @@
  * a type is a vfs_fs_type_t registered with vfs_fs_register(). tfs (SPI
  * memories, flash) is built in; a project can register its own.
  *
- * Build options: VFS_NODES_MAX sets the size of the node table (24),
- * VFS_FDS_MAX the handles (8);
- * VFS_NO_TFS leaves out tfs (and mkfs, crc) for a small MCU with no memory
+ * The tables are the project's: LETS_STORAGE() (kernel/storage.h) in its main.c
+ * sizes the node table (VFS_NODES_MAX, 24, by default), the handles (VFS_FDS_MAX, 8)
+ * and the directories (VFS_DIRS_MAX). Build options: VFS_NO_TFS leaves out tfs (and mkfs, crc) for a small MCU with no memory
  * to keep files on; mounts of other types still work; VFS_NO_REDIRECT leaves
  * out `<`, `>`, `>>` and the `shell` command for a full flash.
  *
@@ -69,7 +69,7 @@
 /* the node table (node.c) */
 
 #ifndef VFS_NODES_MAX
-#define VFS_NODES_MAX 24 /**< Size of the node table: devices, RAM files, project commands. */
+#define VFS_NODES_MAX 24 /**< Default size of the node table (LETS_STORAGE()): devices, RAM files, commands. */
 #endif
 #define VFS_NODE_NAME_MAX 16 /**< Node name length, including the 0. */
 
@@ -97,7 +97,7 @@ typedef struct {
 extern const vfs_command_t vfs_commands[];     /**< The built-in commands: the programs' table (bin/bin.c). */
 extern const unsigned int vfs_commands_count;  /**< How many. */
 
-/** @brief Returns the node table (VFS_NODES_MAX entries). */
+/** @brief Returns the node table (vfs_nodes_max entries). */
 vfs_node_t *vfs_nodes_get(void);
 
 /**
@@ -132,7 +132,7 @@ void vfs_stdout_flush(void);
 #define VFS_DEV	 2u  /**< Directory id of /dev. */
 #define VFS_PATH_MAX 64u /**< Longest path printed by pwd / df. */
 #ifndef VFS_DIRS_MAX
-/* Directories and mount points besides /, /bin and /dev; /proc takes one more (VFS_PROC). */
+/* Default directories and mount points besides /, /bin and /dev (LETS_STORAGE()); /proc takes one more (VFS_PROC). */
 #ifdef VFS_NO_TFS
 #define VFS_DIRS_MAX (6u + VFS_PROC)
 #else
@@ -140,9 +140,9 @@ void vfs_stdout_flush(void);
 #endif
 #endif
 #define VFS_DIR_NAME  12u /**< Directory name length, including the 0. */
-#define VFS_DIR_FIRST 3u  /**< Ids of the directories: VFS_DIR_FIRST .. + VFS_DIRS_MAX - 1. */
+#define VFS_DIR_FIRST 3u  /**< Ids of the directories: VFS_DIR_FIRST .. + vfs_dirs_max - 1. */
 #ifndef VFS_FDS_MAX
-#define VFS_FDS_MAX 8u /**< Handles open at the same time, devices and files: a project can set its own. */
+#define VFS_FDS_MAX 8u /**< Default handles open at the same time, devices and files (LETS_STORAGE()). */
 #endif
 #define VFS_FD_FIRST 3 /**< The first handle: 0, 1 and 2 are the task's streams. */
 
@@ -308,6 +308,39 @@ typedef struct vfs_fs_type {
 	int (*poll)(void *file, int events);
 	struct vfs_fs_type *next; /**< Set by vfs_fs_register(). */
 } vfs_fs_type_t;
+
+/** A directory, or a mount point when fs is set (vfs.c's; here for LETS_STORAGE()). */
+typedef struct {
+	char name[VFS_DIR_NAME];   /**< Empty: a free entry. */
+	uint8_t parent;		   /**< Directory id. */
+	const vfs_fs_type_t *type; /**< The type of the file system mounted here. */
+	void *fs;		   /**< The file system mounted here, or NULL. */
+} vfs_dir_t;
+
+/** One entry of the handle table (vfs.c's; here for LETS_STORAGE()). */
+typedef struct {
+	const vfs_fs_type_t *type; /* a file: its file system's type; NULL: a node */
+	void *fs;		   /* the file system */
+	void *object;		   /* what the type's open() returned, or the node */
+	unsigned int position;	   /* a node's read position */
+	uint8_t holders;	   /* 0: a free entry */
+	uint8_t flags;		   /* open()'s access mode, and VFS_FD_PEER */
+#if VFS_FD_TASK
+	int8_t task; /* the task that opened it (-1: main()) */
+#endif
+#if VFS_POLL
+	int8_t waiter;	/* a task poll() wakes when it gets ready, -1: none */
+	uint8_t events; /* what it waits for */
+#endif
+} vfs_fd_t;
+
+/* The tables, from LETS_STORAGE() (kernel/storage.h) in the project's main.c. */
+extern vfs_node_t vfs_nodes[];		/**< The node table. */
+extern const unsigned int vfs_nodes_max; /**< Its entries. */
+extern vfs_fd_t vfs_fds[];		/**< The handle table. */
+extern const unsigned int vfs_fds_max;	/**< Its entries. */
+extern vfs_dir_t vfs_dirs[];		/**< Directories and mount points. */
+extern const unsigned int vfs_dirs_max;	/**< Their entries. */
 
 /** @brief Makes a kind of file system mountable (`mount -t`). @return 0 or -1. */
 int vfs_fs_register(vfs_fs_type_t *type);

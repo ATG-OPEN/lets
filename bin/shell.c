@@ -388,7 +388,7 @@ void shell_node_names(const char *word, bool command, bool (*candidate)(const ch
 		candidate(vfs_commands[i].name, false);
 	}
 
-	for (int i = 0; i < VFS_NODES_MAX; i++) {
+	for (int i = 0; i < (int)vfs_nodes_max; i++) {
 		const char *name = shell_node_name(i);
 
 		if (name == NULL) {

@@ -53,7 +53,7 @@ The compiler's files may be read-only (root): the script writes a new file in th
 write access to the `include/` directory only (`admin` group on macOS; else `sudo`).
 
 **Linker scripts (.gld): nothing.** Checked for the chips the DRN boards use (PIC24FJ1024GA606,
-PIC24FJ256GB412, PIC24FJ128GL306): LETS's heap is a static array (`ALLOC_INIT_HEAP`, the link uses
+PIC24FJ256GB412, PIC24FJ128GL306): LETS's heap is a static array (`LETS_STORAGE()`, the link uses
 `--heap=0`), the one stack is what the linker leaves (`__SP_init`/`SPLIM` of the stock script), and a
 board's `/boot` in program flash is kept free by the board itself (a `noload` array at a fixed address,
 `vfs/dev/flash24.c`). So no device script is changed and other chips are not touched.

@@ -28,9 +28,8 @@ in the home), `ls` lists plain names (`ls -p` marks the directories, `ls -l` sho
 | always too | `bin/bin.c`: the built-in commands in flash, `ls cat echo rm mv touch cd pwd mkdir cp mount umount df date uptime std kill top shell reboot sync passwd` (+ `crc mkfs` with tfs), the prompt, Tab on paths; `bin/date.c` the system time |
 | with tfs | `vfs/tfs.c`, `vfs/tfsvfs.c` (tfs as the mount type "tfs"), drivers from `vfs/dev/`, optionally `bin/ed.c` |
 | a tiny `/boot` | `vfs/onefs.c`: the mount type "one", one file (rc) on a memory too small for tfs |
-| `-DVFS_NO_TFS` | no tfs: for a small MCU with no memory to keep files on. Mounts of other types (a project's own) still work; `VFS_DIRS_MAX` is 6 |
-| `-DVFS_NODES_MAX=n` | the node table: 24 entries of 22 bytes on a PIC24, for devices, RAM files and commands of a project |
-| `-DVFS_FDS_MAX=n` | handles open at the same time, devices and files: 8 of 10 bytes |
+| `-DVFS_NO_TFS` | no tfs: for a small MCU with no memory to keep files on. Mounts of other types (a project's own) still work; the default directories are 6 |
+| `LETS_STORAGE(tasks, NODES, FDS, DIRS, blocks, heap)` in main.c | the node table: 24 entries of 22 bytes on a PIC24 by default, for devices, RAM files and commands of a project; handles open at the same time, devices and files: 8 of 10 bytes; directories and mount points (0: LETS's size; see docs/porting.md) |
 
 - A node created with `vfs_node_create("ttyS1", ...)` (a bare name) is in `/dev` when it can be
   read or written (a device keeps its own commands, such as `ttyS1 -b 115200`), else in `/bin`.
@@ -41,8 +40,8 @@ in the home), `ls` lists plain names (`ls -p` marks the directories, `ls -l` sho
 - `vfs_nodes_get()` returns the table. A node in a vfs directory such as `/opt` or `/tmp` has the
   directory in the first byte of its name (`0x80 | id`), so its name can be up to 14 characters
   instead of 15.
-- Directories and mount points are in a table of their own (`VFS_DIRS_MAX` = 8, names up to 11
-  characters, 16 bytes each), and handles in another (`VFS_FDS_MAX`), so neither takes a node.
+- Directories and mount points are in a table of their own (`vfs_dirs`, 8 by default, names up to 11
+  characters, 16 bytes each), and handles in another (`vfs_fds`), so neither takes a node.
 
 ## Mount types
 
@@ -106,7 +105,7 @@ The memory's driver belongs to the board (the project's board folder), not to le
 ## Boot
 
 ```c
-ALLOC_INIT_HEAP(4096);
+LETS_STORAGE(0, 0, 0, 0, 0, 4096);            // LETS's table sizes, a 4 KB heap
 
 static ee25_t ee0;                              // 25LC1024 on SPI1
 static sram23_t ram1;                           // 23LC1024 on SPI1

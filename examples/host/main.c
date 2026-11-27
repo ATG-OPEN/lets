@@ -14,7 +14,8 @@
 #include "../../vfs/vfs.h"
 #include "../../port/host/host_tty.h"
 
-ALLOC_INIT_HEAP(16384);
+/* the kernel's tables and heap: tasks, nodes, handles, dirs, heap blocks (0: LETS's sizes), heap B */
+LETS_STORAGE(0, 0, 0, 0, 0, 16384);
 
 static uint64_t system_time_get(void)
 {
