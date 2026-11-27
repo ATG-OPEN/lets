@@ -279,6 +279,23 @@ static int checks(void *arg, uint64_t now)
 		CHECK(slot_of("victim") >= 0 && system("kill victim") == 0 && slot_of("victim") == -1);
 		CHECK(system("kill victim") == -1 && system("kill") == -1);
 
+		/* a slot of two digits (its /proc path made by hand): the slots below it taken first */
+		if (TASKS_MAX_COUNT > 11) {
+			task_t *pad[12] = {NULL};
+			int k = 0;
+
+			while (k < 12 && slot_of("far") < 10) {
+				if (slot_of("far") >= 0)
+					system("kill far");
+				pad[k++] = task_create("pad", worker, NULL);
+				task_create("far", worker, NULL);
+			}
+			CHECK(slot_of("far") >= 10 && system("kill far") == 0 && slot_of("far") == -1);
+			while (slot_of("pad") >= 0)
+				system("kill pad");
+			(void)pad;
+		}
+
 		/* getcwd, chdir, isatty */
 		CHECK(chdir("/tmp") == 0 && getcwd(buf, sizeof(buf)) == buf && strcmp(buf, "/tmp") == 0);
 		CHECK(getcwd(buf, 4) == NULL && chdir("/nowhere") == -1 && chdir("/") == 0);
@@ -304,6 +321,17 @@ static int checks(void *arg, uint64_t now)
 		CHECK(gettimeofday(&tv, NULL) == 0 && tv.tv_sec == 1700000000 && tv.tv_usec >= 250000);
 		CHECK(clock_gettime(CLOCK_REALTIME, &ts) == 0 && ts.tv_sec == 1700000000);
 		CHECK(clock_settime(CLOCK_MONOTONIC, &ts) == -1);
+		/* the seconds counted on, not divided each time: set back, set far ahead, the same */
+		{
+			struct timespec back = {1600000000, 999000000}, ahead = {1900000000, 1000}, r;
+
+			CHECK(clock_settime(CLOCK_REALTIME, &back) == 0 && clock_gettime(CLOCK_REALTIME, &r) == 0 &&
+			      (r.tv_sec == 1600000000 || r.tv_sec == 1600000001) && r.tv_nsec < 1000000000);
+			CHECK(clock_settime(CLOCK_REALTIME, &ahead) == 0 && clock_gettime(CLOCK_REALTIME, &r) == 0 &&
+			      r.tv_sec == 1900000000 && r.tv_nsec >= 1000 && r.tv_nsec < 1000000000);
+			CHECK(gettimeofday(&tv, NULL) == 0 && tv.tv_sec == 1900000000 && tv.tv_usec < 1000000);
+			CHECK(settimeofday(&(struct timeval){1700000000, 250000}, NULL) == 0);
+		}
 		for (int ppb = -3000; ppb <= 3000; ppb += 7) {
 			date_set_rate_ppb(ppb);
 			if (date_rate_ppb() != ppb) {
