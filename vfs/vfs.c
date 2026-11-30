@@ -1209,24 +1209,34 @@ int vfs_fd_close(int handle)
 	return r;
 }
 
+#if VFS_POLL
+/* task @p slot waits for no handle any more */
+static void vfs_poll_forget(int slot)
+{
+	for (unsigned int k = 0; k < vfs_fds_max; k++) {
+		vfs_fds[k].waiter = (vfs_fds[k].waiter == slot) ? -1 : vfs_fds[k].waiter;
+	}
+}
+#endif
+
 #if VFS_FD_TASK || VFS_POLL
 /* the kernel: task @p slot has ended; it waits for nothing now, and (VFS_FD_TASK) what it
  * opened and did not close is closed */
 void vfs_task_end(int slot)
 {
+#if VFS_POLL
+	vfs_poll_forget(slot);
+#endif
+#if VFS_FD_TASK
 	for (unsigned int k = 0; k < vfs_fds_max; k++) {
 		vfs_fd_t *f = &vfs_fds[k];
 
-#if VFS_POLL
-		f->waiter = (f->waiter == slot) ? -1 : f->waiter;
-#endif
-#if VFS_FD_TASK
 		if (f->holders > 0 && f->task == slot) {
 			f->task = -1; /* its own open only: other holders keep theirs */
 			vfs_fd_close(VFS_FD_FIRST + (int)k);
 		}
-#endif
 	}
+#endif
 }
 #endif
 
@@ -1286,7 +1296,7 @@ void vfs_poll_wake(void)
 		int8_t slot = vfs_fds[k].waiter;
 
 		if (slot >= 0 && vfs_fd_ready(VFS_FD_FIRST + (int)k, vfs_fds[k].events) != 0) {
-			vfs_task_end(slot); /* it waits for nothing more */
+			vfs_poll_forget(slot); /* it waits for nothing more (its handles stay open) */
 			task_wake(slot);
 		}
 	}

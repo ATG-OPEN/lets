@@ -102,13 +102,18 @@ static vfs_fs_type_t pfs_type = {
 	.source = pfs_source, .poll = pfs_poll,
 };
 
-/* waits for the gate with poll(): asleep for long, woken when it opens */
-static int waiter_fd = -1, waiter_runs;
+/* waits for the gate with poll() on a handle of its own: asleep for long, woken when it opens,
+   its handle still open after the wake (VFS_FD_TASK: the wake is no task end) */
+static int waiter_fd = -1, waiter_own = -1, waiter_runs, waiter_kept;
 static uint64_t waiter_woken;
 
 static int waiter(void *arg, uint64_t now)
 {
-	struct pollfd p = {waiter_fd, POLLIN, 0};
+	if (waiter_own < 0) {
+		waiter_own = open("gate", O_RDONLY, 0);
+	}
+
+	struct pollfd p = {waiter_own, POLLIN, 0};
 
 	waiter_runs++;
 
@@ -117,6 +122,7 @@ static int waiter(void *arg, uint64_t now)
 	}
 
 	waiter_woken = fake_us;
+	waiter_kept = (close(waiter_own) == 0);
 	return -1;
 }
 
@@ -259,6 +265,7 @@ static int checks(void *arg, uint64_t now)
 			return 1;
 		}
 		CHECK(waiter_runs == 2 && waiter_woken != 0); /* woken at once, not after 30 s */
+		CHECK(waiter_own >= 0 && waiter_kept);	      /* its handle survived the wake */
 		CHECK(close(waiter_fd) == 0);
 
 		/* a file of a file system with a poll op: ready as the type says */
