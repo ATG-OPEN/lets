@@ -60,10 +60,31 @@ build/test_proc_fd: tests/test_proc.c $(KERNEL) | build
 build/test_wdt: tests/test_wdt.c $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) -DLETS_WDT=1 tests/test_wdt.c $(KERNEL) -o $@
 
-build/as_test: argscript/test/as_test.c argscript/argscript.c lib/args.c | build
-	$(CC) -std=c99 $(WARN) $(SAN) -include fcntl.h -Dopen=t_open -Dread=t_read -Dwrite=t_write \
-	    -Dclose=t_close -Dsystem=t_system -Dlseek=t_lseek -Dmalloc=t_malloc -Dfree=t_free \
-	    -Dprintf=t_printf -Dgetcwd=t_getcwd -Iinclude argscript/test/as_test.c argscript/argscript.c lib/args.c -o $@
+build/as_test: argscript/test/as_test.c argscript/test/as_prelude.h argscript/argscript.c argscript/argscript.h lib/args.c | build
+	$(CC) -std=c99 $(WARN) $(SAN) -include argscript/test/as_prelude.h -Iinclude argscript/test/as_test.c \
+	    argscript/argscript.c lib/args.c -o $@
+
+# optional: ArgScript's message port on the real router files (router-fs's LETS driver and a drn
+# router): make as-rfs RFS=../router-fs (the router from RFS/../drn2 and RFS/../drn-router)
+RFS        ?=
+DRN        ?= $(RFS)/../drn2
+DRN_ROUTER ?= $(RFS)/../drn-router
+
+build/as_rfs_test: argscript/test/as_rfs_test.c argscript/argscript.c argscript/argscript.h $(KERNEL) build/host_tty.o | build
+	@test -n "$(RFS)" || { echo "as-rfs: give RFS=../router-fs"; exit 1; }
+	mkdir -p build/rfs
+	$(CC) -std=gnu11 -O1 -g $(SAN) -DDRN_ROUTER_NO_MALLOC -I$(DRN_ROUTER)/include -I$(DRN)/include \
+	    -c $(DRN_ROUTER)/src/drn-router.c -o build/rfs/drn-router.o
+	$(CC) -std=gnu11 -O1 -g $(SAN) -I$(DRN)/include -c $(DRN)/src/drn.c -o build/rfs/drn.o
+	$(CC) -std=gnu11 -O1 -g $(SAN) -I$(DRN)/include -c $(DRN)/src/drn-queue.c -o build/rfs/drn-queue.o
+	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) -I. -DRFS_NO_MALLOC -I$(RFS)/core -I$(RFS)/lets -I$(DRN_ROUTER)/include \
+	    argscript/test/as_rfs_test.c argscript/argscript.c $(KERNEL) $(RFS)/core/rfs.c $(RFS)/lets/rfs-lets.c \
+	    build/host_tty.o build/rfs/drn-router.o build/rfs/drn.o build/rfs/drn-queue.o -o $@
+
+as-rfs: build/as_rfs_test
+	./build/as_rfs_test
+
+.PHONY: as-rfs
 
 # the nRF52 tty with EasyDMA, on registers the test plays (tests/nrf52/nrf.h)
 build/test_nrf52: tests/test_nrf52.c tests/nrf52/nrf.h port/nrf52/nrf52.c port/nrf52/nrf52.h | build

@@ -29,6 +29,9 @@ void *task_alloc(size_t size);
 /** @brief true while the running task is being stopped (kill, Ctrl-C): it should end. */
 bool task_stopping(void);
 
+/** @brief The kernel's clock: us since start-up (what a task gets as now_us), for a task's own time budget. */
+uint64_t task_get_system_time(void);
+
 /** @brief The shell (of the running command) waits until @p t ends before its next prompt. */
 void shell_wait(task_t *t);
 

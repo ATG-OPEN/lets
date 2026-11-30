@@ -1,286 +1,268 @@
-# argscript
+# ArgScript
 
-**argscript** is the script language of LETS: a small, line-based language for
-bring-up, production tests, demos and simple automation on the target itself,
-without reflashing. It adds variables, arithmetic, conditions, loops, labels,
-delays and node I/O to the shell commands you already have.
+**ArgScript** is the script language of LETS: a small, line-based language for bring-up,
+production tests, device drivers in the field and simple servers on the target itself, without
+reflashing. It adds variables, arithmetic, conditions, loops, labels, delays, node I/O and binary
+messages to the shell commands you already have.
 
 ```text
-# blink led1 five times, then report the pot
-repeat 5
-    put led1 1
+repeat 3
+    put led 1
     wait 100
-    put led1 0
-    wait 400
+    put led 0
+    wait 100
 end
-get v pot
-echo pot = $v V
 ```
 
 Key properties:
 
-- **Every shell command line is a valid statement.** A line that is not an
-  argscript keyword goes to `system()`, exactly as if it were typed in the
-  shell. A plain list of commands (a startup script, say) is already a valid
-  argscript.
-- **A script is a task.** It runs side by side with the other tasks and never
-  blocks the system: `wait` sleeps through the scheduler, and a long loop
-  gives up the CPU every few lines.
-- **Small and predictable.** There is no compiler, no parse tree and no
-  garbage collector. The interpreter works directly on the source text, and
-  each running script uses one block of about 60 bytes of heap, plus 32 bytes
-  per variable once it exists.
+- **Every shell command line is a valid statement.** A line that does not start with an
+  ArgScript keyword goes to `system()`, exactly as if it were typed in the shell. A plain list of
+  commands (a startup script, say) is already a valid script.
+- **A script is a task.** It runs side by side with the other tasks and never blocks the system:
+  `wait` and `recv` sleep through the scheduler, and a long loop gives up the CPU after about
+  4 ms.
+- **Small and predictable.** No compiler, no parse tree, no garbage collector: the interpreter
+  works directly on the source text. A running script holds about 100 bytes of heap on a PIC24,
+  32 bytes more per variable once it exists, and a 160-byte message buffer while it serves a
+  message port.
+
+Every example on this page runs in the host test (`argscript/test/as_test.c`, the cases named
+`doc: ...`), with the test's nodes `led`, `pot`, `lcd` and `status` and the port `/drn/193`. On a
+board use the nodes it registers (`ls /dev`).
 
 ## Contents
 
 1. [Quick start](#quick-start)
-2. [Language reference](#language-reference)
-   - [Lines, comments and labels](#lines-comments-and-labels)
-   - [Variables and `$` expansion](#variables-and--expansion)
-   - [`set`: text and arithmetic](#set-text-and-arithmetic)
-   - [Conditions](#conditions)
-   - [`if` / `else` / `end`](#if--else--end)
-   - [`while`, `repeat` and `break`](#while-repeat-and-break)
-   - [`goto`](#goto)
-   - [`wait`](#wait)
-   - [Node I/O: `read`, `get`, `put` and `write`](#node-io-read-get-put-and-write)
-   - [Shell commands and `$?`](#shell-commands-and-)
-   - [Tasks: `run`, `exit` and `kill`](#tasks-run-exit-and-kill)
-3. [How a script runs](#how-a-script-runs)
-4. [Errors](#errors)
-5. [Using argscript in a project](#using-argscript-in-a-project)
-6. [Examples](#examples)
-7. [Limits and pitfalls](#limits-and-pitfalls)
-8. [Testing](#testing)
-9. [Quick reference](#quick-reference)
+2. [Lines, words and comments](#lines-words-and-comments)
+3. [Values: variables, arguments, numbers](#values-variables-arguments-numbers)
+4. [`set`](#set)
+5. [Conditions](#conditions)
+6. [`if`, `else if`, `else`](#if-else-if-else)
+7. [`case`, `of`](#case-of)
+8. [Loops: `while`, `repeat`, `break`, `goto`](#loops-while-repeat-break-goto)
+9. [`wait`](#wait)
+10. [Node I/O: `read`, `write`, `get`, `put`](#node-io-read-write-get-put)
+11. [Message ports: `recv`, `take`, `pack`, `send`](#message-ports-recv-take-pack-send)
+12. [Shell commands and `$?`](#shell-commands-and-)
+13. [Tasks: `run`, `exit`, `kill`](#tasks-run-exit-kill)
+14. [How a script runs](#how-a-script-runs)
+15. [Errors](#errors)
+16. [Using ArgScript in a project](#using-argscript-in-a-project)
+17. [More examples](#more-examples)
+18. [Limits and pitfalls](#limits-and-pitfalls)
+19. [Testing](#testing)
+20. [Quick reference](#quick-reference)
 
 ---
 
 ## Quick start
 
-Before a board can run scripts, its firmware has to do two things:
-
-1. Add `argscript/argscript.c` to the build.
-2. Register the `as` command after `shell_initialize()`:
+The firmware adds `argscript/argscript.c` to its build and registers the `as` command, and makes
+scripts commands of their own:
 
 ```c
-#include "../../lets/argscript/argscript.h"
+#include "argscript/argscript.h"
 
 vfs_register_app("as", argscript_execute);
+vfs_interpreter_set(argscript_execute);   /* a script file runs by its name */
 ```
 
-After that, a script can be started in either of two ways:
+Then a script starts in one of three ways:
 
-**From C**, with a script kept in flash:
+```text
+> as /tmp/test.as a b        run the file as the task "test.as", with $1 = a, $2 = b
+> blink                      a file in /home runs by its name, as the task "blink"
+> top                        the scripts are tasks
+> kill blink                 stop one at any time
+```
+
+and from C, with a script kept in flash:
 
 ```c
 static const char selftest[] =
-    "echo self test\n"
     "repeat 3\n"
-    "    put led1 1\n"
+    "    put led 1\n"
     "    wait 200\n"
-    "    put led1 0\n"
+    "    put led 0\n"
     "    wait 200\n"
-    "end\n"
-    "echo done\n";
+    "end\n";
 
 argscript_start("selftest", selftest);    /* a new task named "selftest" */
 ```
 
-**From the shell**, with a script stored in a node (a RAM file, an EEPROM file,
-...):
-
-```text
-> as /tmp/test.as            run it as a task named "as"
-> as /tmp/test.as probe      ... or as a task named "probe"
-> top                        the script appears in the task list
-> kill probe                 stop it at any time
-```
-
-`as` runs a file: anything `lseek()` can size, such as a file on a vfs mount
-or a RAM file, under 64 KB. The script is not copied: only its path is kept,
-and each line is read from the file when it runs, so a script of any length
-holds about 60 bytes of heap. The file is open only inside one task call of the
-script: opened at the call's first line, closed at its end and before a command
-line runs (the command may change the file); the lines of a call - up to
-`ARGSCRIPT_STEPS`, and every line a skip or a `goto` passes - are read in order
-from that one handle, and one read of a line's room (95 bytes) serves the short
-lines it holds. A change to the file shows from the next call, or after the
-next command, on. A file that
-cannot be opened (opening needs a little heap) is tried again every 10 ms; after
-2 s the script ends with `-as: cannot read`. The path is taken in the
-directory where `as` ran, also after a `cd` in the script.
-
-With vfs, `vfs_interpreter_set(argscript_execute)` makes scripts commands: a
-file in `/home` runs by its name, any other by its path, as a task of its name:
-
-```text
-~$ blink                      runs /home/blink as the task "blink"
-~$ kill blink
-```
+A board's startup script, `/boot/rc`, is an ArgScript: `main` calls `system("/boot/rc")` with
+`vfs_interpreter_set(argscript_execute)` in place.
 
 ---
 
-## Language reference
+## Lines, words and comments
 
-### Lines, comments and labels
+A script is a sequence of lines (`\n`, or `\r\n`). Each line holds one statement. Indentation is
+free, and leading and trailing blanks are ignored.
 
-A script is a sequence of lines separated by `\n` (a `\r\n` ending works too).
-Each line holds one statement.
+| Line | Meaning |
+|---|---|
+| *(empty)* | skipped |
+| `# text` | a comment |
+| `:name` | a label, the target of `goto` and `run`; skipped when it is reached |
+| a keyword line | `set`, `if`, `else`, `end`, `case`, `of`, `while`, `repeat`, `break`, `goto`, `wait`, `read`, `write`, `get`, `put`, `recv`, `take`, `pack`, `send`, `run`, `exit` |
+| anything else | a shell command |
 
-| Line            | Meaning                                          |
-|-----------------|--------------------------------------------------|
-| *(empty)*       | Skipped.                                         |
-| `# text`        | A comment, skipped. `#` must be the first character on the line. |
-| `:name`         | A label, a target for `goto` and `run`. Skipped when it is reached. |
-| anything else   | A statement: a keyword, or a shell command.       |
+A keyword is recognized only as the whole first word, as it is written: `settings` is a command,
+and so is a line that starts with `$cmd`.
 
-Leading and trailing spaces and tabs are ignored, so indent blocks in
-whatever way reads best. Keywords are lowercase and are recognized only as a
-whole first word: `settings` is a command, not `set`.
+**Comments.** A `#` starts a comment at the start of a line, or after a blank when a blank or the
+line's end follows it. So `set pc $v * 30.3   # volts` has a comment, while `frame ... #$c2` (a
+`#` before a character) and `$#` are no comments. A `#` inside `"double quotes"` is text.
 
-### Variables and `$` expansion
+**Words.** A keyword line is split into words at blanks **first**; then each reference (`$x`,
+see below) is replaced inside its word. A reference is always exactly one word, even when its
+value is empty or holds blanks, so `if $x == zoom` works with an empty `x`. Double quotes are
+needed only for a literal empty word or a literal word with blanks: `""`, `"not ready"`.
+Operators and keywords inside a line (`==`, `in`, `and`, `+`, `if` after `else`) count only when
+they are written in the script, not when they come out of a variable.
 
-Variables hold **text**. Numbers are stored as their text too, so every value
-can be printed, compared or passed to a command as it is.
+**Command lines** keep plain text substitution: each reference is replaced in the line's text,
+and the result goes to `system()` as it is.
 
-- A variable is created by the first `set`, `read` or `get` that names it.
-- A name is 1 to 7 characters long and uses letters, digits and `_`. Names are
-  case-sensitive.
-- A script has up to 8 variables, and each holds up to 23 characters. Longer
-  text is cut to fit.
+---
 
-Before a line runs, every `$name` in it is replaced by the variable's text,
-and every `$?` by the result of the last command or I/O statement (see
-[Shell commands and `$?`](#shell-commands-and-)):
+## Values: variables, arguments, numbers
+
+Variables hold **text**; numbers are text too, so every value can be printed, compared or passed
+to a command as it is.
+
+| Reference | Value |
+|---|---|
+| `$name` | the variable `name`: 1 to 7 letters, digits or `_`, starting with a letter or `_`; case matters. Unknown: empty |
+| `$0` | the script's name (its task) |
+| `$1` .. `$9` | the script's arguments (`as FILE ARGS`, `argscript_run()`); missing ones are empty |
+| `$#` | how many arguments |
+| `$?` | the result of the last command, I/O statement or `recv` / `take` |
+
+A variable is made by the first `set`, `read`, `get` or `take` that names it. A script has up to
+8 variables of up to 23 characters each; longer text is cut. A digit after `$` is always one
+argument: `$12` is `$1` followed by `2`.
 
 ```text
 set port ttyS1
 set baud 115200
-$port -b $baud           runs: ttyS1 -b 115200
+$port -b $baud           # runs: ttyS1 -b 115200
 echo result was $?
 ```
 
-- A name ends at the first character that cannot be part of a name, so
-  `$v.txt` and `$v-1` expand `$v` and keep the rest.
-- An unknown variable expands to empty text.
-- A `$` that is not followed by a name or `?` stays as it is.
-- Expansion happens once per line. Text that comes out of a variable is not
-  expanded again.
+**Numbers** are written in decimal (`42`, `-7`), hex (`0x1F`) or with a point or exponent
+(`2.5`, `1e3`). A number without a point is **whole**: math on two whole numbers is int32 math,
+exact to the last digit and printed without an exponent. Any other number is a float (32 bits,
+7 significant digits). A whole number above 2147483647 (a `u32` field, up to 4294967295) is kept
+exactly as text and in `pack`, but counts as a float in math.
 
-### `set`: text and arithmetic
+---
+
+## `set`
 
 ```text
-set NAME TEXT
-set NAME A OP B
+set NAME A OP B        math: exactly three words after the name, a written operator in the middle
+set NAME TEXT          anything else: the words, a blank between them
 ```
 
-When the rest of the line has the form *number, space, operator, space,
-number*, `set` computes the result. In every other case it stores the rest of
-the line as text.
-
-| Operator | Result                                         |
-|----------|------------------------------------------------|
-| `+`      | A + B                                          |
-| `-`      | A − B                                          |
-| `*`      | A × B                                          |
-| `/`      | A ÷ B (a float, so `10 / 4` gives `2.5`)        |
-| `%`      | the remainder of the integer parts of A and B (`7 % 3` gives `1`) |
+| Operator | Result |
+|---|---|
+| `+` `-` `*` | sum, difference, product (whole numbers wrap around in 32 bits) |
+| `/` | quotient: whole numbers give a whole one (`7 / 2` is `3`), else a float (`7 / 2.0` is `3.5`) |
+| `%` | remainder of the whole parts (`-7 % 3` is `-1`) |
+| `&` `\|` | bitwise and, or of the whole parts (flag bytes) |
 
 ```text
-set i 0                  i = "0"
-set i $i + 1             i = "1"
-set mv $v * 1000         volts to millivolts
-set half $n / 2
-set neg $a * -1          negative numbers are fine
-set msg pump on          msg = "pump on"     (text)
-set e 5*2                e = "5*2"           (text: no spaces around the operator)
+set i 0                  # i = 0
+set i $i + 1             # i = 1
+set half 7 / 2           # 3: whole numbers
+set avg 7 / 2.0          # 3.5
+set flags 0x80 | 3       # 131
+set msg pump on          # text: pump on
+set e 5*2                # text: 5*2
+echo $i $half $avg $flags $msg $e
 ```
 
-Each `set` performs one operation. Write `a + b + c` as two statements:
+In a math `set`, an operand that is not a number (an empty variable, a word) stops the script with
+`not a number`; division by zero stops it with `divide by zero`. `set x 1 + 2 + 3` has five words,
+so it is the text `1 + 2 + 3`: write one operation per `set`.
+
+---
+
+## Conditions
+
+`if`, `else if` and `while` take a condition: one or more terms joined by `and` / `or`, worked
+out left to right (no precedence, no parentheses).
+
+| Term | True when |
+|---|---|
+| `A` | A is not empty and not a number equal to 0 (`0`, `0x0`, `0.0`) |
+| `A == B`, `!=`, `<`, `>`, `<=`, `>=` | both numbers: compared as numbers (`0x10 == 16`); else as text, in byte order |
+| `A in LO..HI` | A is a number and LO ≤ A ≤ HI (`$dir in 0..2`, `$c in 0x20..0x7E`) |
 
 ```text
-set s $a + $b
-set s $s + $c
-```
-
-Arithmetic uses 32-bit `float`. Results are stored with up to 7 significant
-digits, so whole numbers are exact up to 9 999 999. Dividing by zero, or taking
-`%` by zero, is an error and stops the script.
-
-### Conditions
-
-`if` and `while` take a condition in one of two forms:
-
-```text
-A OP B          a comparison
-A               a truth test
-```
-
-**A comparison** uses one of `==`, `!=`, `<`, `>`, `<=` or `>=`. When both
-sides are numbers, they are compared as numbers (`10 > 9`). Otherwise they are
-compared as text, in byte order (`abc < abd`, and also `"10V" < "9V"`).
-
-**A truth test** is true unless the value is empty or a number equal to zero.
-So `0`, `0.0` and an empty or unknown variable are false; `1`, `-2` and `abc`
-are true.
-
-Wrap a value in double quotes when it might be empty or contain spaces.
-Without the quotes, an empty variable leaves nothing behind and the
-condition loses a word:
-
-```text
-if "$name" == ""
+set name ""
+set mode 2
+if $name == ""
     echo no name yet
 end
-if "$state" == "not ready"
-    echo waiting
+if $mode in 1..3 and $name != admin
+    echo user mode $mode
 end
 ```
 
-> Quotes have a meaning only in conditions. In `set`, `write` and shell
-> commands they are ordinary characters.
+`a or b and c` is `(a or b) and c`.
 
-### `if` / `else` / `end`
+---
 
-```text
-if CONDITION
-    ...
-else
-    ...
-end
-```
-
-`else` is optional. Blocks nest, and `if`, `while` and `repeat` together can
-nest up to 6 deep. There is no `elif`; nest a second `if` inside the `else`
-block instead:
+## `if`, `else if`, `else`
 
 ```text
+set mode 2
 if $mode == 1
     echo one
+else if $mode == 2
+    echo two
 else
-    if $mode == 2
-        echo two
-    else
-        echo other
-    end
+    echo other
 end
 ```
 
-### `while`, `repeat` and `break`
+`else if COND` is one line and shares the `if`'s `end`. `else if` and `else` are optional. Blocks
+(`if`, `case`, `while`, `repeat`) nest up to 6 deep.
+
+---
+
+## `case`, `of`
 
 ```text
-while CONDITION          repeat COUNT             break
-    ...                      ...
-end                      end
+set key 0x0D
+case $key
+of 0x0D 0x0A
+    echo enter
+of 0x1B
+    echo escape
+else
+    echo key $key
+end
 ```
 
-- `while` checks its condition before every round. The condition is expanded
-  again each time, so it sees the current values of the variables.
-- `repeat` runs its body COUNT times. COUNT is read once, when the loop
-  starts. A COUNT of 0 or less skips the body.
-- `break` leaves the innermost `while` or `repeat`, even from inside an `if`
-  in that loop.
+The first `of` that names the value runs, up to the next `of`, `else` or `end`. `of` compares as a
+condition does: numbers as numbers (`of 0x01` matches `1`), anything else as text. `else` runs
+when no `of` matched; without it nothing runs.
+
+---
+
+## Loops: `while`, `repeat`, `break`, `goto`
+
+```text
+while COND ... end       checks COND before every round, with the variables as they are now
+repeat N ... end         N rounds; N is read once; 0 or less skips the body
+break                    leaves the innermost while / repeat, from inside if and case too
+goto NAME                goes on after the line :NAME
+```
 
 ```text
 set n 0
@@ -290,117 +272,184 @@ while $n < 10
         break
     end
 end
-echo stopped at $n       prints: stopped at 5
+echo stopped at $n       # prints: stopped at 5
 ```
 
-A `while 1` loop does not freeze the system. The script yields every 16 lines
-(see [How a script runs](#how-a-script-runs)), but put a `wait` in such a loop
-anyway, so that it does not use every free CPU cycle.
-
-### `goto`
+`goto` looks for `:NAME` from the top, so labels can be before or after it. It closes every open
+block: jumping out of a loop is safe, jumping into a block is not (its `end` stops the script with
+`end without block`).
 
 ```text
-goto NAME                jumps to the line after :NAME
-```
-
-The script is searched for `:NAME` from the top, so labels can be placed
-before or after the `goto`. A `goto` closes every open `if`, `while` and
-`repeat`. Jumping *out of* a loop is therefore safe. Jumping *into* the middle
-of a block is not: the block's `end` then has nothing to close, and it stops
-the script with `end without block`.
-
-```text
+set tries 0
 :retry
+set tries $tries + 1
 mount ee0 /mnt/ee
-if $? < 0
-    wait 1000
+if $? < 0 and $tries < 3
+    wait 10
     goto retry
 end
+echo tries $tries
 ```
 
-### `wait`
+---
+
+## `wait`
+
+`wait MS` sleeps MS milliseconds (a whole number; `wait $t` works) while every other task runs.
+Any length works (it is split into steps of at most 30 s); `wait 0` does nothing. The time is
+"at least": the sleep stretches when another task holds the CPU as it ends.
+
+---
+
+## Node I/O: `read`, `write`, `get`, `put`
+
+These reach any node by name or path (a device, a RAM file, a GPA point, ...): each opens the
+node, moves its data and closes it. A node that does not open gives `$?` = -1, and the script goes
+on.
+
+| Statement | Does | `$?` |
+|---|---|---|
+| `read VAR NODE` | text (up to 23 bytes) into VAR, without its line end | bytes read |
+| `write NODE TEXT` | the words of TEXT, a blank between them; `\n` writes a line end | bytes written |
+| `get VAR NODE` | one binary `float` into VAR as text (VAR unchanged when the read fails) | bytes read (4) |
+| `put NODE VALUE` | VALUE as one binary `float` (not a number: `not a number`) | bytes written |
+
+Use `get` / `put` for nodes that exchange floats, such as [GPA](../opt/gpa.h) points, and
+`read` / `write` for text: files, UARTs, displays.
+
+---
+
+## Message ports: `recv`, `take`, `pack`, `send`
+
+A **message port** is a path whose companion `.N` exists: `/drn/193` is one once `/drn/.193`
+exists (a board's `/boot/rc` makes it with `touch /drn/.193`; see router-fs). Each read of the
+port is one message (a payload of 1 to 160 bytes) and each write is one message; the router keeps
+who sent the message read last, and a write answers that sender (`AUTO`). Fields are binary,
+big-endian.
+
+| Statement | Does |
+|---|---|
+| `recv PORT [MS]` | The first time, claims the port: opens it (one owner at a time) and keeps it open while the script runs; it is closed when the script ends (its last line, `exit`, an error). Then waits for the next message: the task sleeps, and the router's `poll()` wakes it. The take cursor goes back to 0. `$?` = the message's length, or -1 after MS ms with none. |
+| `take VAR TYPE [@N]` | The next field of the message, at the cursor; the cursor moves past it. `@N` puts the cursor at byte N first. Past the end: VAR is empty and `$?` = -1; else `$?` = the bytes taken. |
+| `pack ITEM...` | Adds items to the answer (for long or looped answers). |
+| `send NODE ITEM...` | Adds the items, writes the answer as one message and clears it. To the held port it answers the sender of the message received last. `$?` = bytes written (0: the router's way was full, -1: refused, such as an empty message). |
+| `write NODE TEXT` | As above (text only); on the held port it answers the sender too. |
+
+| TYPE / ITEM | Bytes |
+|---|---|
+| `u8` `i8` | 1, unsigned / signed |
+| `u16` `i16` | 2 |
+| `u32` `i32` | 4 (u32: up to 4294967295, exact) |
+| `f32` | 4, IEEE float |
+| `str8` | a length byte, then the text |
+| `word` (take only) | the next blank-separated word of a text message |
+| `text` (take only) | the rest of a text message, without leading blanks and line end; bytes below 0x20 show as `.` |
+
+An item of `pack` and `send` is a bare number, one byte (`0x80`, `$type`), or `TYPE:VALUE`
+(`u16:256`, `i8:-1`, `f32:1.5`, `str8:Camera`, `u16:$speed`). A number is cut to its field's bits;
+a value that is not a number stops the script with `not a number`.
+
+**One buffer.** A script has one 160-byte buffer: the message received, then the answer built in
+its place. So `take` after the first `pack` stops the script with `message gone` (take what you
+need first), and an answer over 160 bytes stops it with `message too long`. The answer is cleared
+by `send` and by `recv`. The buffer is on the heap only while the script holds a port (or packs).
+
+**A server.** The camera's protocol: a request is a type byte and its fields; an answer is the type
+| 0x80 and a status byte; an error is `FF`, the type and a code.
 
 ```text
-wait MS                  sleep for MS milliseconds
-```
-
-The script sleeps and every other task keeps running. MS is a whole number
-(`wait $t` works). The sleep can be any length; it is split into steps of at
-most 30 s internally. `wait 0` does nothing.
-
-### Node I/O: `read`, `get`, `put` and `write`
-
-These four statements reach any node by name or path (a device, a RAM file,
-a GPA point, ...). Each one opens the node, transfers its data and closes the
-node again. If the node cannot be opened, `$?` is set to `-1` and the script
-continues.
-
-| Statement            | Does                                                          | `$?`                |
-|----------------------|---------------------------------------------------------------|---------------------|
-| `read VAR NODE`      | Reads text (up to 23 bytes) into VAR, without the line ending. | bytes read           |
-| `get VAR NODE`       | Reads one binary `float` and stores it in VAR as text. VAR is unchanged if the read fails. | bytes read (4 on success) |
-| `put NODE VALUE`     | Writes VALUE as one binary `float`.                          | bytes written        |
-| `write NODE TEXT`    | Writes the rest of the line as text. `\n` writes a new line.   | bytes written        |
-
-Use `get` and `put` for nodes that exchange floats, such as [GPA](../opt/gpa.h)
-points (ADC, DAC and GPIO channels in physical units). Use `read` and `write`
-for text: files, UARTs, displays.
-
-```text
-get t temp              t = "23.75"
-put dac0 1.25           set the DAC to 1.25 V
-write lcd T=$t\n
-read id /mnt/ee/serial
-```
-
-### Shell commands and `$?`
-
-Any line that does not start with a keyword is a shell command. It is run with
-`system()` after `$` expansion, and its return value becomes `$?`. By
-convention 0 means success and a negative value means failure.
-
-A failing command does **not** stop the script. Check `$?` when it matters:
-
-```text
-mount ee0 /mnt/ee
-if $? < 0
-    echo mount failed
-    exit
+set port /drn/193
+while 1
+    recv $port
+    take type u8
+    case $type
+    of 0x00
+        send $port 0x80 str8:am.atg.pelco u16:0x0100 u8:1 str8:Camera
+    of 0x02
+        take dir u8
+        if $dir in 0..2
+            zoom $dir
+            send $port 0x82 $?
+        else
+            send $port 0xFF $type 3
+        end
+    else
+        send $port 0xFF $type 1
+    end
 end
 ```
 
-`$?` is changed by shell commands and by `read`, `get`, `put`, `write` and
-`run`. Everything else leaves it unchanged.
+Each `recv` is followed by its answer before the next `recv`, so every client gets its own answer,
+however many there are. The answer to `00` is the 24 bytes `80 0c 'am.atg.pelco' 01 00 01 06
+'Camera'`.
 
-### Tasks: `run`, `exit` and `kill`
+**Taking fields.**
 
 ```text
-run NAME :LABEL          start a new script task NAME at :LABEL
+recv /drn/193
+take a u8
+take b u16
+take c i8
+take d i16
+take e u32
+take f i32
+echo $a $b $c $d $e $f $?
+```
+
+The message `01 02 03 ff ff fe ff ff ff ff ff ff ff fb` prints `1 515 -1 -2 4294967295 -5 4`.
+
+Good to know:
+
+- **A script holds one port.** A `recv` of another path stops it with `one port only`; a path
+  without its `.N` with `not a port`; a port another task holds with `port busy`.
+- **Shell output goes to the script's stdout**, not to the sender: a command in a server prints
+  where the shell prints. Answer with `send` / `write`.
+- **`kill` of a server** stops the task at once: its port handle is closed by the kernel only with
+  `VFS_FD_TASK=1`; otherwise the port stays open (claimed) until reboot. End a server by a message
+  it answers with `exit`, or build with `VFS_FD_TASK=1`.
+- **A client** writes the server's path to its own port's `.N` (`write /drn/.200 193`), sends with
+  `send /drn/200 ...`, and receives the answer with `recv /drn/200`. A `send` to a port the script
+  does not hold opens it for that one write.
+
+---
+
+## Shell commands and `$?`
+
+Any line that is not a keyword line is a shell command, run with `system()` after substitution;
+its return value becomes `$?` (0 success, negative failure by convention). A failing command does
+not stop the script: check `$?` when it matters. `$?` is set by commands, `read`, `write`, `get`,
+`put`, `run`, `recv`, `take` and `send`; everything else leaves it as it is.
+
+---
+
+## Tasks: `run`, `exit`, `kill`
+
+```text
+run TASK LABEL           start a new script task TASK at :LABEL
 exit                     end this script
 ```
 
-`run` starts a second script from the same source. The new task starts at the
-label, with a **copy** of the caller's variables. From then on the two scripts
-are independent: a later `set` in one is not seen by the other. To share data
-between them, use a node (a RAM file, for example).
-
-Every script is an ordinary task. It is listed by `top` and stopped by
-`kill NAME`, from the shell or from another script. A script may even kill
-itself. When a script ends (by reaching its last line, by `exit`, by an error
-or by `kill`), its memory goes back to the heap.
+`run` starts a second script from the same source, at the line after `:LABEL` (written without
+its colon, as for `goto`), with a **copy** of the variables and arguments; after that the two are
+independent. To share data between them, use a node. Every script is an ordinary task, listed by
+`top` and stopped by `kill NAME` (from the shell or a script, itself too). When a script ends, its
+memory goes back to the heap.
 
 ```text
-run blink :blink         background task
-wait 5000
-kill blink               stop it after 5 s
+run fast fast
+run slow slow
 exit
 
-:blink
+:fast
 while 1
-    put led1 1
+    put led 1
     wait 100
-    put led1 0
-    wait 100
+end
+
+:slow
+while 1
+    put led 2
+    wait 250
 end
 ```
 
@@ -408,196 +457,142 @@ end
 
 ## How a script runs
 
-Each script runs in its own cooperative task. On each call from the scheduler,
-the interpreter runs up to `ARGSCRIPT_STEPS` lines (16) and then returns, so
-that other tasks get their turn:
+Each script is a cooperative task. On each call the interpreter runs lines for about 4 ms (by the
+kernel's clock), then returns so the other tasks get their turn; `wait` and `recv` return the
+time to sleep instead. Consequences:
 
-```text
-scheduler ──► script task: run up to 16 lines ──► return
-                  │
-                  └─ `wait 200`: return 200, and the scheduler calls again in 200 ms
-```
-
-Some consequences follow from this design:
-
-- **Nothing blocks.** A script cannot stall the UART, the shell or a control
-  loop, even in an endless loop.
-- **Timing is cooperative.** `wait 100` means *at least* 100 ms. The delay
-  stretches if another task holds the CPU when it runs out.
-- **Every line runs to completion.** A shell command started from a script
-  runs inside the script's task call. Long commands delay the other tasks
-  (the same as typing them at the shell).
-- **Variables are private.** Every script has its own variables and block
-  stack, so any number of scripts can run at once, limited only by the task
-  table and the heap.
-- **No code is compiled.** The source is interpreted as it runs, so a script
-  started from flash with `argscript_start()` takes no RAM for its text.
+- **Nothing blocks.** A script cannot stall the UART, the shell or a control loop, even in an
+  endless loop.
+- **Every line runs to its end.** A shell command runs inside the script's task call: a long
+  command delays the others as it does when typed.
+- **Variables are private.** Any number of scripts run at once, limited by the task table and the
+  heap.
+- **No code is compiled.** The source is read as it runs. A script from `argscript_start()` uses
+  its text in place (a string in flash takes no RAM). A file is not copied: only its path and the
+  arguments are kept, and lines are read from the file when they run. The file is open only inside
+  one task call (and closed before each command); one read of a line's room (95 bytes) serves the
+  short lines it holds.
+- **Jumps are found once.** Where a skipped block ends (`if` false, `else`, `of`, `case`, `while`,
+  `break`) and where a label is, is found by reading the lines, then kept in the script's jump
+  cache (8 entries), so a loop over a long script reads its lines once, not in every round.
+  So **a running script must be restarted after its file is edited** (`kill` it and start it
+  again): it keeps the places it found.
 
 ---
 
 ## Errors
 
-Errors in shell commands are reported through `$?` and never stop a script.
-Errors in the script itself stop it and print the line number:
+Errors of commands go to `$?` and never stop a script. Errors of the script stop it and print the
+line number:
 
 ```text
 -as line 12: missing end
 ```
 
-| Message              | Cause                                                       |
-|----------------------|-------------------------------------------------------------|
-| `bad variable`       | The name is invalid or too long, all 8 variables are in use, or the heap has no room for one more. |
-| `bad argument`       | An unknown comparison operator, or `run` without `NAME :LABEL`. |
-| `divide by zero`     | `/` or `%` by 0 in `set`.                                    |
-| `too deep`           | More than 6 nested `if` / `while` / `repeat`.                |
-| `missing end`        | A block that is skipped (or left by `break`) has no `end`.    |
-| `end without block`  | An `end` with no open block (often after a `goto` into a block). |
-| `else without if`    | An `else` that is not inside an `if`.                         |
-| `break without loop` | A `break` outside any `while` or `repeat`.                    |
-| `not found`          | `goto` or `run` to a label that does not exist.               |
-| `line too long`      | A line is longer than 95 characters after `$` expansion.        |
-| `out of memory`      | `run` could not get heap memory or a task slot.               |
+| Message | Cause |
+|---|---|
+| `bad variable` | a bad or too long name, all 8 variables in use, or no heap for one more |
+| `bad argument` | a bad condition (operator, `in` without `LO..HI`), `run` without TASK and LABEL, a bad TYPE or `@N` |
+| `not a number` | a math `set`, `put`, `pack` / `send` item that is not a number |
+| `divide by zero` | `/` or `%` by 0 |
+| `too deep` | more than 6 nested blocks |
+| `missing end` | a skipped block, or one left by `break`, has no `end` |
+| `end without block` | `end` with no open block (often after a `goto` into a block) |
+| `else without if` / `of without case` | `else` outside an `if` or `case`, `of` outside a `case` |
+| `break without loop` | `break` outside `while` / `repeat` |
+| `not found` | `goto` or `run` to a label that does not exist |
+| `line too long` | over 95 characters after substitution, or over 16 words |
+| `out of memory` | `run`, `recv` or `pack` found no heap or task slot |
+| `not a port`, `port busy`, `one port only` | `recv`: see [Message ports](#message-ports-recv-take-pack-send) |
+| `message gone`, `message too long` | `take` after `pack`; an answer over 160 bytes |
 
-The `as` command prints `open failed`, `not a file`, `out of memory` or
-`bad argument` when it cannot start a script.
+`as` prints `open failed`, `not a file`, `bad argument` (more than 9 arguments) or
+`out of memory` when it cannot start a script, and `-as: cannot read` when a script's file cannot
+be opened for 2 s while it runs.
 
 ---
 
-## Using argscript in a project
+## Using ArgScript in a project
 
-### Files
-
-| File                       | Purpose                          |
-|----------------------------|----------------------------------|
-| `argscript/argscript.h`    | The API and configuration.        |
-| `argscript/argscript.c`    | The interpreter (C99; it depends only on the kernel). |
-| `argscript/test/as_test.c` | The host test.                    |
-
-### API
+| File | Purpose |
+|---|---|
+| `argscript/argscript.h` | the API and the sizes |
+| `argscript/argscript.c` | the interpreter (C99; it needs the kernel's tasks and the POSIX calls of `lets/include`) |
+| `argscript/test/as_test.c` | the host test |
+| `argscript/test/as_rfs_test.c` | the port on router-fs's real files (`make as-rfs RFS=../router-fs`) |
 
 ```c
 int argscript_start(const char *name, const char *source);
 ```
 
-Starts `source` as a new task called `name`. The source is **not copied**, so
-it must stay valid while the script runs. A `const` string in flash is ideal.
-The function returns 0, or −1 if the heap or the task table is full. It can be
-called before `tasks_start()`, for a boot script, or at any time later.
+Starts `source` as the task `name` ($0). The source is **not copied**: it must stay valid while
+the script runs (a `const` string in flash is ideal). Returns 0, or -1 when the heap or the task
+table is full. It can be called before `tasks_start()`.
+
+```c
+int argscript_run(const char *name, const char *path, int argc, char *const argv[]);
+```
+
+Starts the script file `path` as the task `name` with `$1..$9` = `argv[0..argc-1]`: a command
+made of a script (argcmd registers a name this way). Prints why and returns -1 when it cannot.
 
 ```c
 int argscript_execute(void *args, int argc, char *argv[]);
 ```
 
-The handler for the `as NODE [NAME]` shell command. Register it under any
-name you like with `vfs_register_app()`.
+The `as FILE [ARGS]` command (register it under any name with `vfs_register_app()`): the task is
+named after the file. It is also the interpreter of vfs (`vfs_interpreter_set()`), which calls it
+with `{"exec", path, name}`.
 
-### Boot scripts
+### Sizes
 
-A board's startup script is `/boot/rc`, run by argscript: `main` calls
-`system("/boot/rc")` after its inits, with `vfs_interpreter_set(argscript_execute)`.
-A plain list of commands is fine, and so is logic. A script kept in flash
-starts the same way with `argscript_start()`:
+The sizes are LETS's defaults in `argscript.h`; a project that needs others defines them before
+the header is included. `ARGSCRIPT_VARS=0` builds the variables out.
 
-```c
-static const char boot[] =
-    "get v vbus\n"
-    "if $v < 4.5\n"
-    "    echo low supply $v V\n"
-    "    exit\n"
-    "end\n"
-    "run heartbeat :hb\n"
-    "exit\n"
-    ":hb\n"
-    "while 1\n"
-    "    put led1 1\n"
-    "    wait 50\n"
-    "    put led1 0\n"
-    "    wait 950\n"
-    "end\n";
+| Define | Default | Meaning |
+|---|---|---|
+| `ARGSCRIPT_VARS` | 8 | most variables per script |
+| `ARGSCRIPT_NAME_SIZE` | 8 | variable name length, with the `'\0'` |
+| `ARGSCRIPT_TEXT_SIZE` | 24 | variable text length, with the `'\0'` |
+| `ARGSCRIPT_DEPTH` | 6 | deepest nesting of blocks |
+| `ARGSCRIPT_LINE_SIZE` | 96 | longest line after substitution, with the `'\0'` (at most 256) |
 
-shell_initialize();
-vfs_register_app("as", argscript_execute);
-argscript_start("boot", boot);
-tasks_start();
-```
-
-### Configuration
-
-Each limit is a `#define` in `argscript.h`. Override one with `-D` on the
-compiler command line, or define it before the header is included.
-
-| Define                | Default | Meaning                                       |
-|-----------------------|---------|-----------------------------------------------|
-| `ARGSCRIPT_VARS`      | 8       | Most variables per script.                     |
-| `ARGSCRIPT_NAME_SIZE` | 8       | Variable name length, including the `'\0'`.     |
-| `ARGSCRIPT_TEXT_SIZE` | 24      | Variable text length, including the `'\0'`.     |
-| `ARGSCRIPT_DEPTH`     | 6       | Deepest nesting of `if` / `while` / `repeat`.   |
-| `ARGSCRIPT_LINE_SIZE` | 96      | Longest line, after `$` expansion, including the `'\0'`. |
-| `ARGSCRIPT_STEPS`     | 16      | Lines run per task call before yielding.       |
+The rest is fixed: 16 words a line, 9 arguments, 8 jump cache entries, 160-byte messages, about
+4 ms of lines per task call.
 
 ### Footprint
 
-The figures below are for PIC24 with XC16 at `-O0`:
+PIC24 (XC16 v2.10, -O1):
 
-| Item                  | Size                                              |
-|-----------------------|---------------------------------------------------|
-| Code                  | about 3.7 KB                                      |
-| Constant strings      | about 0.5 KB                                      |
-| Static RAM            | 192 B (two line buffers, shared by all scripts)    |
-| Heap, per script      | about 60 B (+ the path for a script started by `as`), + 32 B per variable |
+| Item | Size |
+|---|---|
+| Code and constants | 11.8 KB (`argscript.o`); 13.3 KB more in a linked PIC24FJ1024GA606 board with its C library parts |
+| Static RAM | 316 B (three line buffers and the words of a line, shared by all scripts) |
+| Heap, per script | 100 B, + the file's path and the arguments ($0..$9); + 32 B per variable once it exists |
+| Heap, per server | + 160 B and the port's path while it holds a port (or packs an answer) |
 
-The variables take heap only once they exist: one block of
-`ARGSCRIPT_NAME_SIZE + ARGSCRIPT_TEXT_SIZE` bytes per variable, grown by one
-entry for each new one, up to `ARGSCRIPT_VARS`. A script without variables
-costs no more for them; `-DARGSCRIPT_VARS=0` leaves the code for them out.
+The PIC24FJ64GP202 reference build (LETS's 64 KB floor: kernel, vfs, shell, commands) leaves
+about 5 KB of program memory; ArgScript does not fit in it (nor did its smaller first version at
+6.3 KB). A board of that size runs its startup as shell commands.
 
 ---
 
-## Examples
+## More examples
 
-The node names below (`led1`, `pot`, `red`, `lcd`, `dac0`, ...) are examples;
-use the ones your board registers (`ls`, or `ls /dev` with the VFS).
-
-### Board bring-up
+### Monitor a value
 
 ```text
-# bring-up: console, scales, then a quick check of every output
-ttyS1 -b 115200
-pot -c -i 0 0.000806            # counts to volts: 3.3 V / 4096
-echo bring-up start
-
-repeat 2
-    put red 1
-    wait 150
-    put red 0
-    put green 1
-    wait 150
-    put green 0
-    put blue 1
-    wait 150
-    put blue 0
+while 1
+    get v pot
+    set pc $v * 30.3                # 0..3.3 V to 0..100 %
+    if $pc > 80
+        put led 1
+    else
+        put led 0
+    end
+    write lcd $pc\n
+    wait 200
 end
-
-get v pot
-echo pot $v V
-echo bring-up done
-```
-
-### Monitor a value and react to a threshold
-
-```text
-:loop
-get v pot
-set pc $v * 30.3                # 0..3.3 V to 0..100 %
-if $pc > 80
-    put led1 1
-    echo pot high $pc
-else
-    put led1 0
-end
-write lcd $pc\n
-wait 200
-goto loop
 ```
 
 ### Wait for a condition, with a timeout
@@ -605,8 +600,8 @@ goto loop
 ```text
 set t 0
 while $t < 50                   # 50 x 100 ms = 5 s
-    read s /tmp/status
-    if "$s" == "ready"
+    read s status
+    if $s == ready
         break
     end
     wait 100
@@ -619,122 +614,75 @@ end
 echo ready after $t
 ```
 
-### Step a DAC through a range
+### A command with arguments
+
+The file `args`:
 
 ```text
-set v 0
-while $v <= 3
-    put dac0 $v
-    wait 500
-    get m adc0
-    echo set $v read $m
-    set v $v + 0.25
-end
-put dac0 0
-```
-
-### Log to a file
-
-```text
-touch /tmp/log
-repeat 10
-    get v pot
-    write /tmp/log $v\n
-    wait 1000
-end
-cat /tmp/log
-```
-
-### Two scripts at once
-
-```text
-run fast :fast
-run slow :slow
-exit
-
-:fast
-while 1
-    put led1 1
-    wait 100
-    put led1 0
-    wait 100
-end
-
-:slow
-while 1
-    put led2 1
-    wait 1000
-    put led2 0
-    wait 1000
+echo $0 $# [$1] [$2] [$3]
+if $2 == "b c"
+  echo one word
 end
 ```
 
-Stop them with `kill fast` and `kill slow`.
+`as args a b c` prints `args 3 [a] [b] [c]`. Started from C with
+`argscript_run("cmd", "args", 2, (char *[]){"a", "b c"})` it prints `cmd 2 [a] [b c] []` and
+`one word`: an argument is one word, whatever it holds.
 
 ---
 
 ## Limits and pitfalls
 
-- **Spaces matter in arithmetic.** `set x $a + 1` computes; `set x $a+1`
-  stores the text `5+1`.
-- **One operation per `set`.** There are no parentheses and no precedence.
-- **Quote values that may be empty.** Use `if "$x" == ""`, not `if $x == ""`.
-- **Variable names are at most 7 characters**, and at most 8 variables exist
-  per script. Variable text is cut to 23 characters.
-- **Lines are cut at 95 characters** when read (indentation included), and a
-  line that grows longer than that through `$` expansion is an error.
-- **`as` runs files** (anything `lseek()` can size) under 64 KB. Each line is
-  read from the file when it runs, so editing the file changes a script that
-  is running from its next task call on.
-- **A `goto` and `run NAME :label` look for the label from the file's start**:
-  on a small MCU every line before it is read again. Keep long comments at the
-  end of a script file, and the labels that run often near its top.
-- **Numbers have 7 significant digits.** Above 9 999 999, counters lose
-  precision (and print as `1e+07`, for example).
-- **`goto` closes every open block.** Do not jump into a loop or an `if`.
+- **One operation per `set`**, and math only with exactly three words: `set x $a+1` is text.
+- **Whole numbers are int32**: `7 / 2` is `3`, and `2147483647 + 1` wraps to `-2147483648`.
+  Write a point (`7 / 2.0`) for a float.
+- **Operators are written, not expanded**: `if 1 $op 1` is `bad argument`.
+- **Variable names** are at most 7 characters, start with a letter or `_`; at most 8 variables
+  per script, each up to 23 characters.
+- **Lines are cut at 95 characters** when read (indentation included); a line that grows longer
+  through substitution is an error.
+- **`as` runs files** (anything `lseek()` can size) under 64 KB. Restart a script after editing
+  its file.
+- **Labels are found from the file's start** the first time: keep long comments at the end of a
+  script, the labels used often near its top.
+- **`goto` closes every open block.** Do not jump into a loop, an `if` or a `case`.
 - **`wait` takes whole milliseconds.** `wait 1.5` waits 1 ms.
-- **Scripts from `argscript_start()` use the source in place.** Do not
-  pass a buffer on the stack, or one that is reused.
-- **Output goes to stdout.** `echo` and the shell commands print where the
-  shell prints (`std ...`). Use `write NODE` to send text to a particular
-  device.
+- **Scripts from `argscript_start()` use the source in place.** Do not pass a buffer on the stack.
+- **Output goes to stdout.** `echo` and commands print where the shell prints (`std ...`); use
+  `write NODE` or `send` to reach a device or a client.
 
 ---
 
 ## Testing
 
-The host test runs the interpreter against fake nodes and a fake scheduler,
-and covers every statement, nesting, timing, `run` / `kill` and the error
-cases:
-
 ```sh
-make test                         # all LETS host tests, argscript included
-```
-
-To build and run only the argscript test:
-
-```sh
+make test                          # every LETS host test, ArgScript included
 make build/as_test && ./build/as_test
+make as-rfs RFS=../router-fs       # the port on router-fs's LETS driver and a real drn router
 ```
 
-When you change the interpreter, add a `check()` case to `as_test.c` that
-shows the new behavior.
+The host test runs the interpreter on fake nodes, a fake message port (payloads arriving at given
+times from given senders), a fake clock and a fake scheduler; it covers every statement, the
+fixed bugs, the time budget, the jump cache and every example of this page. `as-rfs` runs a
+server script against the real router files (IDENTIFY byte-exact, two senders, a short request,
+an answer over 160 bytes, the port let go at the script's end). When you change the interpreter,
+add a case that shows the new behavior.
 
 ---
 
 ## Quick reference
 
 ```text
-# comment                     :label
-set x 5                       set x $a * 2           (+ - * / %)
-set s any text
-if A OP B ... else ... end    OP: == != < > <= >=    (numbers, else text)
-if $x                         true unless empty or 0
-while COND ... end            repeat N ... end       break
-goto label                    wait MS
-read  VAR NODE                get VAR NODE           (text / float in)
-write NODE TEXT\n             put NODE VALUE         (text / float out)
-run NAME :label               exit                   kill NAME (shell)
-any other line                shell command; $? = its result
-$name  $?                     expanded before the line runs
+# comment, also after a blank       :label
+set x 5        set x $a * 2         + - * / % & |   (three words; whole numbers: int32)
+set s any text                      "quoted" only for "" or blanks; $x is always one word
+if A OP B ... else if C ... else ... end           OP: == != < > <= >=
+A in LO..HI    T1 and T2 or T3      left to right
+case $v / of 1 0x02 / else / end
+while COND ... end   repeat N ... end   break   goto label   wait MS
+read VAR NODE   write NODE TEXT\n   get VAR NODE   put NODE VALUE
+recv PORT [MS]  take VAR u8|i8|u16|i16|u32|i32|f32|str8|word|text [@N]
+pack ITEM...    send NODE ITEM...   ITEM: 0x80  u16:256  i8:-1  f32:1.5  str8:text
+run TASK label  exit                kill NAME (shell)
+$name $0..$9 $# $?                  any other line: a shell command, $? = its result
 ```

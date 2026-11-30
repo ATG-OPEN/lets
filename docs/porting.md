@@ -165,6 +165,10 @@ the default). It costs some code over constant sizes: on XC16 -O1 +450 B on the 
 reference (62,073 -> 62,526 B, RAM the same), +600 B on a PIC24FJ1024GA606 board. `top mem` shows
 what a board really uses.
 
+ArgScript (`argscript/`) is not part of the floor: on XC16 -O1 it adds 13.3 KB of program memory
+(11.8 KB its own object, the rest C library parts) and 316 B of RAM to a PIC24FJ1024GA606 board,
+more than the ~5 KB the PIC24FJ64GP202 reference leaves (docs/argscript.md, Footprint).
+
 ## UART
 
 `port/pic24/tty.c` is the UART of a PIC24F or dsPIC33E as a node, up to 6 ports (`-DTTY_PORTS=n`), sent and

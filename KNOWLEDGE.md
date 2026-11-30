@@ -93,6 +93,17 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   write, in physical units), `tty` (non-blocking PIC24F UART, RS485 direction pin; DPX1/DPX2 swap by
   themselves after 2-4 s (pseudo-random per port, `opt/tty_dpx.h`) of receiving nothing, `-a 0` off,
   `-stat` shows the swaps; `-DTTY_DPX_AUTO=0` builds it out: ~600 B code, 10 B RAM a port).
+- **ArgScript** (`argscript/`, docs/argscript.md; language v2, owner-approved 2026-11-30, breaking):
+  keyword lines split into words first, `$x` is one word; `#` comments also after a blank;
+  `$0..$9 $#` built-in arguments (`as FILE ARGS`, `argscript_run(name, path, argc, argv)` for
+  argcmd; the task is named after the file); int32 math on whole numbers, `0x` hex, `& |`, `set`
+  math only with three words (`not a number` otherwise); `case/of/else/end`, `else if`,
+  `A in LO..HI`, `and`/`or` left to right; `run TASK label` (no colon, as goto); message ports
+  (`recv PORT [MS]`, `take VAR TYPE [@N]`, `pack`, `send`; a path whose `.N` exists; one 160 B
+  buffer, big-endian, AUTO answers) on router-fs; per-script jump cache (8 x 4 B: a running script
+  must be restarted after its file is edited); ~4 ms of lines per task call (`task_get_system_time()`,
+  now in `lets/task.h`), not 16 lines (`ARGSCRIPT_STEPS` is gone). PIC24 -O1: 11.8 KB, 316 B static,
+  100 B heap a script (+ path, args, 32 B a variable, 160 B + path while it holds a port).
 - **Libraries** (`lib/`): `args` (argv, dotted paths such as `1.2.5`), `byte8` (framing + CRC16, up to
   250 data bytes), `ddata`, `pidlib`, `queue`, `ema_filter`, `medianfilter` (the PIC24 device ID `uuid` is in `port/pic24`).
 - **Table sizes are not build flags** (owner 2026-11-27, "LETS must be universal"): the project's
@@ -127,6 +138,7 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
 ```
 make              # build/lets-demo (VFS_NO_TFS) and build/lets-vfs-demo
 make test         # kernel, sleep, wdt, vfs, argscript, nrf52, libraries; AddressSanitizer
+make as-rfs RFS=../router-fs   # optional: ArgScript's port on router-fs and a drn router
 make docs         # Doxygen into build/docs/html
 make format       # Linux kernel style, 100 columns
 ```
@@ -185,8 +197,18 @@ Other:
 - `make test`: `test_kernel` period checks (lines 333, 725) fail on a heavily loaded Mac (real clock), on main too.
 - One shared stack: on a full PIC24 board about 720 B; `printf()` takes up to 350 B.
 - The default shell password `123456` is public: every product must set its own.
+- ArgScript: `kill` of a server script leaves its port open (claimed) unless `VFS_FD_TASK=1`.
+  With `VFS_FD_TASK=1`, `vfs_poll_wake()` calls `vfs_task_end()` to clear the waiter, which also
+  closes every handle the woken task opened: a `recv` server loses its port at the first wake-up
+  (measured with `make as-rfs` and `-DVFS_FD_TASK=1`; fix: clear only the waiters there). Not fixed.
+- ArgScript (13.3 KB linked) does not fit the PIC24FJ64GP202 floor build (about 5 KB left; its first
+  version, 6.3 KB, did not fit either): owner decision open.
 
 ## History
+
+- 2026-11-30: ArgScript v2 (owner-approved review: words first, built-in arguments, int32 and hex,
+  case / else if / in / and / or, message ports, jump cache, time budget); host test with a fake
+  port, `make as-rfs RFS=../router-fs` on the real router files.
 
 - 2026-11-19 (branch `posix-line`): programs above a POSIX line. Chip code only in `port/*`
   (stack hooks, `reboot()`, PIC24 tty/uuid/flash24 moved); /tmp under vfs; the file commands and

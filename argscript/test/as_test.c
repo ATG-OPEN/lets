@@ -2,12 +2,9 @@
 /* Copyright (c) 2026 ATG */
 
 /*
- * Host test for argscript, runs on the PC with fake nodes and a fake task loop.
- *
- *   cc -std=c99 -Wall -Wextra -include fcntl.h -Dopen=t_open -Dread=t_read \
- *      -Dwrite=t_write -Dclose=t_close -Dsystem=t_system -Dlseek=t_lseek \
- *      -Dmalloc=t_malloc -Dfree=t_free -Dprintf=t_printf \
- *      as_test.c ../argscript.c ../../lib/args.c -o as_test && ./as_test
+ * Host test for ArgScript: the interpreter on the PC with fake nodes, a fake message port, a fake
+ * clock and a fake task loop (make build/as_test; the Makefile has the flags). Every example of
+ * docs/argscript.md runs here too (the "doc:" cases).
  */
 
 #include "../argscript.h"
@@ -18,6 +15,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <unistd.h>
+#include <poll.h>
 
 /* argscript.c gets malloc, free and printf as t_malloc, t_free and t_printf (below); here they
  * are the C library's */
@@ -112,7 +110,17 @@ int t_printf(const char *format, ...)
 
 static task_t tasks[TASKS_MAX_COUNT];
 static int current = -1;
-static uint64_t now = 0; /* ms */
+static uint64_t now = 0;      /* ms */
+static uint64_t clock_us;     /* the clock: on with `now`, and tick_us more at each read */
+static unsigned tick_us = 20;
+static unsigned script_calls; /* task calls */
+
+uint64_t task_get_system_time(void)
+{
+	clock_us = (clock_us < now * 1000u) ? now * 1000u : clock_us;
+	clock_us += tick_us;
+	return clock_us;
+}
 
 task_t *task_get_data(void)
 {
@@ -154,6 +162,7 @@ task_t *task_create(const char *name, int (*entry)(void *arg, uint64_t system_ti
 			tasks[i].state = TASK_RUNNING;
 			tasks[i].wake_tick = now;
 			tasks[i].streams = *task_streams();
+			memset(tasks[i].info.name, 0, TASK_NAME_SIZE);
 			strncpy(tasks[i].info.name, name, TASK_NAME_SIZE - 1);
 			alloc_change_owner(arg, i);
 			return &tasks[i];
@@ -169,9 +178,24 @@ static void stop(int i)
 	free_owner(i);
 }
 
+static bool task_named(const char *name)
+{
+	for (int i = 0; i < (int)TASKS_MAX_COUNT; i++) {
+		if (tasks[i].state != TASK_UNUSED && strcmp(tasks[i].info.name, name) == 0) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static void deliver(void);
+
 static void run_tasks(uint64_t until)
 {
 	for (; now <= until; now++) {
+		deliver();
+
 		for (current = 0; current < (int)TASKS_MAX_COUNT; current++) {
 			task_t *t = &tasks[current];
 
@@ -179,7 +203,9 @@ static void run_tasks(uint64_t until)
 				continue;
 			}
 
-			int r = t->entry(t->arg, now);
+			script_calls++;
+
+			int r = t->entry(t->arg, now * 1000u);
 
 			if (r < 0 || t->state == TASK_STOPPING) {
 				stop(current);
@@ -189,14 +215,93 @@ static void run_tasks(uint64_t until)
 			t->wake_tick = now + r;
 		}
 	}
+
+	current = -1;
+}
+
+/* ---------------------------- fake message port ---------------------------- */
+/*
+ * /drn/193 with its companion /drn/.193: payloads arrive at a time from a sender (a letter); a
+ * read takes the next one that has arrived (0: none, as router-fs on LETS), a write answers the
+ * sender of the last one read (AUTO), logged as [>A 80 01]; N opens once.
+ * /drn/194 has no companion (not a port); /drn/195's N is held by someone else.
+ */
+typedef struct {
+	uint64_t at;
+	char from;
+	uint8_t len;
+	uint8_t b[200];
+} msg_t;
+
+static msg_t inbox[16];
+static int inbox_n, inbox_next;
+static char last_from;
+static bool port_open;
+static int port_closes, port_waiter = -1, polls;
+
+/* a payload from `from` at `at` ms, given as hex bytes ("00 0c ...") */
+static void msg(uint64_t at, char from, const char *hex)
+{
+	msg_t *m = &inbox[inbox_n++];
+	unsigned v;
+	int k;
+
+	m->at = at;
+	m->from = from;
+	m->len = 0;
+
+	while (sscanf(hex, " %x%n", &v, &k) == 1) {
+		m->b[m->len++] = (uint8_t)v;
+		hex += k;
+	}
+}
+
+static bool arrived(void)
+{
+	return inbox_next < inbox_n && inbox[inbox_next].at <= now;
+}
+
+/* a payload has come: the task poll() registered runs again */
+static void deliver(void)
+{
+	if (port_waiter >= 0 && arrived()) {
+		tasks[port_waiter].wake_tick = now;
+		port_waiter = -1;
+	}
+}
+
+int t_poll(struct pollfd *fds, nfds_t n, int timeout)
+{
+	polls++;
+	fds[0].revents = (fds[0].fd == 20 && arrived()) ? POLLIN : 0;
+
+	if (n == 1 && fds[0].revents == 0 && timeout != 0) {
+		port_waiter = current;
+	}
+
+	return fds[0].revents != 0;
+}
+
+static void log_hex(const char *head, const void *buf, size_t len)
+{
+	char line[700];
+	int k = snprintf(line, sizeof(line), "[%s", head);
+
+	for (size_t i = 0; i < len; i++) {
+		k += snprintf(line + k, sizeof(line) - k, " %02x", ((const uint8_t *)buf)[i]);
+	}
+
+	snprintf(line + k, sizeof(line) - k, "]");
+	log_add(line);
 }
 
 /* ------------------------------- fake nodes ------------------------------- */
 
-static char out[2048]; /* everything the script did, in order */
+static char out[4096]; /* everything the script did, in order */
 static char file_a[128] = "hello file";
 static char file_b[128];
 static float pot = 0.5f;
+static unsigned tick_calls; /* the commands `tick` and `slow` */
 
 static void log_add(const char *text)
 {
@@ -206,7 +311,8 @@ static void log_add(const char *text)
 static long long_pos; /* the read position of the file open now */
 static int flaky_fails;
 static unsigned big_opens, open_files; /* opens of `big`; files open now */
-static int flaky_lose; /* what `lose` sets flaky_fails to */
+static int flaky_lose;		       /* what `lose` sets flaky_fails to */
+static unsigned jumps_bytes;	       /* bytes read of the file `jumps` */
 
 /* the working directory, as a path: directory 5 is /d5 */
 char *t_getcwd(char *buf, size_t size)
@@ -218,6 +324,19 @@ char *t_getcwd(char *buf, size_t size)
 int t_open(const char *path, int flags, ...)
 {
 	(void)flags;
+	/* the message ports */
+	if (strcmp(path, "/drn/193") == 0) {
+		if (port_open)
+			return -1; /* one owner */
+		port_open = true;
+		return 20;
+	}
+	if (strcmp(path, "/drn/.193") == 0 || strcmp(path, "/drn/.195") == 0)
+		return 21;
+	if (strcmp(path, "/drn/194") == 0)
+		return 23;
+	if (strcmp(path, "/hex") == 0)
+		return 22;
 	/* a script's file is opened by its whole path, from where it started */
 	if (strcmp(path, "/d5/here") == 0 || (strcmp(path, "here") == 0 && task_streams()->cwd == 5))
 		return 10;
@@ -228,8 +347,10 @@ int t_open(const char *path, int flags, ...)
 		return 4;
 	if (strcmp(path, "fa") == 0)
 		return 5;
-	if (strcmp(path, "fb") == 0)
+	if (strcmp(path, "fb") == 0 || strcmp(path, "lcd") == 0)
 		return 6;
+	if (strcmp(path, "status") == 0)
+		return 15;
 	if (strcmp(path, "script") == 0)
 		return 7;
 	if (strcmp(path, "long") == 0)
@@ -250,6 +371,10 @@ int t_open(const char *path, int flags, ...)
 		long_pos = 0;
 		return 12;
 	}
+	if (strcmp(path, "jumps") == 0)
+		return 13;
+	if (strcmp(path, "args") == 0)
+		return 14;
 	return -1;
 }
 
@@ -265,10 +390,12 @@ static const char long_script[] =
 /* made shorter by the command `cut` while it runs */
 static char shrinks[64];
 
-/* larger than the heap of a small board: built by main() */
+/* larger than the heap of a small board: built by test_files() / test_jumps() */
 static char big_script[4096];
+static char jumps_script[8192];
 
 static const char here_script[] = "cd 0\necho a\n  echo b\n";
+static const char args_script[] = "echo $0 $# [$1] [$2] [$3]\nif $2 == \"b c\"\n  echo one word\nend\n";
 
 static const char *file_text(int fd)
 {
@@ -277,7 +404,7 @@ static const char *file_text(int fd)
 	static const char flaky[] = "echo one\nlose\necho two\n";
 
 	return (fd == 7) ? script : (fd == 8) ? long_script : (fd == 9) ? big_script : (fd == 10) ? here_script :
-	       (fd == 11) ? flaky : (fd == 12) ? shrinks : NULL;
+	       (fd == 11) ? flaky : (fd == 12) ? shrinks : (fd == 13) ? jumps_script : (fd == 14) ? args_script : NULL;
 }
 
 off_t t_lseek(int fd, off_t offset, int whence)
@@ -296,6 +423,10 @@ int t_close(int fd)
 {
 	if (fd == 9)
 		open_files--;
+	if (fd == 20) {
+		port_open = false;
+		port_closes++;
+	}
 	return 0;
 }
 
@@ -308,8 +439,20 @@ ssize_t t_read(int fd, void *buf, size_t len)
 		return sizeof(pot);
 	}
 
+	/* the next payload that has arrived; 0: none */
+	if (fd == 20) {
+		if (!arrived())
+			return 0;
+		msg_t *m = &inbox[inbox_next++];
+		memcpy(buf, m->b, m->len);
+		last_from = m->from;
+		return m->len;
+	}
+
 	if (fd == 5)
 		src = file_a;
+	if (fd == 15)
+		src = "ready\n";
 	if (file_text(fd) != NULL)
 		src = file_text(fd) + long_pos;
 
@@ -320,6 +463,7 @@ ssize_t t_read(int fd, void *buf, size_t len)
 	size_t n = strlen(src);
 	n = (n < len) ? n : len;
 	memcpy(buf, src, n);
+	jumps_bytes += (fd == 13) ? (unsigned)n : 0u;
 
 	return n;
 }
@@ -336,6 +480,20 @@ ssize_t t_write(int fd, const void *buf, size_t len)
 
 	if (fd == 6) {
 		strncat(file_b, buf, len);
+		return len;
+	}
+
+	/* the port: 1..160 bytes, to the sender of the last payload read (AUTO) */
+	if (fd == 20) {
+		char head[4] = {'>', last_from, '\0'};
+		if (len == 0 || len > 160 || last_from == 0)
+			return -1;
+		log_hex(head, buf, len);
+		return len;
+	}
+
+	if (fd == 22) {
+		log_hex("hex", buf, len);
 		return len;
 	}
 
@@ -386,9 +544,34 @@ int t_system(const char *cmd)
 		return 0;
 	}
 
+	if (strcmp(cmd, "mount ee0 /mnt/ee") == 0) {
+		log_add("[mount failed]");
+		return -1;
+	}
+
 	if (strcmp(cmd, "fail") == 0) {
 		log_add("[fail]");
 		return -1;
+	}
+
+	/* counted, not logged: the time budget test */
+	if (strcmp(cmd, "tick") == 0) {
+		tick_calls++;
+		return 0;
+	}
+
+	/* a command that takes 5 ms */
+	if (strcmp(cmd, "slow") == 0) {
+		tick_calls++;
+		clock_us += 5000;
+		return 0;
+	}
+
+	/* the time */
+	if (strcmp(cmd, "when") == 0) {
+		snprintf(line, sizeof(line), "[@%d]", (int)now);
+		log_add(line);
+		return 0;
 	}
 
 	/* whether the script still holds its state (a block it owns) while this command runs */
@@ -402,11 +585,20 @@ int t_system(const char *cmd)
 		return 0;
 	}
 
+	/* whether the port is open */
+	if (strcmp(cmd, "port") == 0) {
+		log_add(port_open ? "[port open]" : "[port closed]");
+		return 0;
+	}
+
 	if (strncmp(cmd, "as ", 3) == 0) {
-		char buf[64];
+		static char buf[128];
+		char *argv[16];
+		int argc = 0;
 		strcpy(buf, cmd);
-		char *argv[3] = {buf, buf + 3, NULL};
-		return argscript_execute(NULL, 2, argv);
+		for (char *w = strtok(buf, " "); w != NULL && argc < 16; w = strtok(NULL, " "))
+			argv[argc++] = w;
+		return argscript_execute(NULL, argc, argv);
 	}
 
 	snprintf(line, sizeof(line), "[%s]", cmd);
@@ -430,95 +622,229 @@ static void reset(void)
 	out[0] = '\0';
 	file_b[0] = '\0';
 	now = 0;
+	clock_us = 0;
+	tick_us = 20;
 	heap_peak = heap_used;
 	streams_main.cwd = 0;
+	inbox_n = inbox_next = 0;
+	last_from = 0;
+	port_open = false;
+	port_closes = 0;
+	port_waiter = -1;
+	polls = 0;
+	script_calls = 0;
+	tick_calls = 0;
 }
 
-static void check(const char *name, const char *script, uint64_t ms, const char *expect)
+static void expect(const char *name, const char *got, const char *want)
 {
-	reset();
-	argscript_start("t", script);
-	run_tasks(ms);
-
-	if (expect == NULL) {
-		return; /* the caller looks at out */
-	}
-
-	if (strcmp(out, expect) != 0) {
-		printf("FAIL %s\n  got    %s\n  expect %s\n", name, out, expect);
+	if (strcmp(got, want) != 0) {
+		printf("FAIL %s\n  got    %s\n  expect %s\n", name, got, want);
 		failed++;
 	} else {
 		printf("ok   %s\n", name);
 	}
 }
 
-int main(void)
+static void verify(const char *name, bool ok, const char *detail)
 {
-	check("plain commands", "ttyS1 -b 115200\n\n   # comment\nstd ttyS1", 5,
-	      "[ttyS1 -b 115200][std ttyS1]");
+	if (!ok) {
+		printf("FAIL %s: %s\n", name, detail);
+		failed++;
+	} else {
+		printf("ok   %s (%s)\n", name, detail);
+	}
+}
+
+/* runs `script` from the start for `ms`; NULL `want`: the caller looks at out */
+static void check(const char *name, const char *script, uint64_t ms, const char *want)
+{
+	reset();
+	argscript_start("t", script);
+	run_tasks(ms);
+
+	if (want != NULL) {
+		expect(name, out, want);
+	}
+}
+
+/* the reviewer's server (the target style): the camera's request types */
+static const char camera[] =
+	"set port /drn/193\n"
+	"set tty ttyS1\n"
+	"set h 1\n"
+	"set c2 20\n"
+	"while 1\n"
+	"    recv $port\n"
+	"    take type u8\n"
+	"    case $type\n"
+	"    of 0x00\n"
+	"        send $port 0x80 str8:am.atg.pelco u16:256 u8:1 str8:Camera\n"
+	"    of 0x02\n"
+	"        take dir u8\n"
+	"        if $dir in 0..2\n"
+	"            frame $tty $h 00 #$c2 00 00\n"
+	"            send $port 0x82 $?\n"
+	"        else\n"
+	"            send $port 0xFF $type 2\n"
+	"        end\n"
+	"    else\n"
+	"        send $port 0xFF $type 1\n"
+	"    end\n"
+	"end\n";
+
+static void test_bugs(void)
+{
+	/* the bugs the review found with the interpreter */
+	check("bug: a comment after set", "set v 1.1\nset pc $v * 30.3   # volts\necho $pc", 5, "[echo 33.33]");
+	check("bug: a counter past 1e7",
+	      "set i 9999999\nset i $i + 1\nset i $i + 1\necho $i\nset j 16777217\nset j $j + 1\necho $j", 5,
+	      "[echo 10000001][echo 16777218]");
+	check("bug: if with an empty variable",
+	      "if $x == zoom\necho yes\nelse\necho no\nend\nif $x != zoom\necho differs\nend", 5,
+	      "[echo no][echo differs]");
+	check("bug: math with an empty variable", "set n $c + 1\necho never", 5, "{-as line 1: not a number}");
+	check("bug: hex numbers",
+	      "set a 0x10 + 1\necho $a\nif 0x10 == 16\necho same\nend\nset b 0xff\nif $b == 255\necho ff\nend", 5,
+	      "[echo 17][echo same][echo ff]");
+}
+
+static void test_syntax(void)
+{
+	check("plain commands", "ttyS1 -b 115200\n\n   # comment\nstd ttyS1", 5, "[ttyS1 -b 115200][std ttyS1]");
 
 	check("set and math",
-	      "set a 7\nset b $a * 3\nset c $b % 4\nset d $a / 2\necho $a $b $c $d\nset t hi "
-	      "there\necho $t!",
-	      5, "[echo 7 21 1 3.5][echo hi there!]");
+	      "set a 7\nset b $a * 3\nset c $b % 4\nset d $a / 2\nset e $a / 2.0\necho $a $b $c $d $e\n"
+	      "set t hi there\necho $t!",
+	      5, "[echo 7 21 1 3 3.5][echo hi there!]");
+
+	check("set: math only with three words",
+	      "set m pump on\nset e 5*2\nset y 1 + 2 + 3\nset z -5\nset w \"a  b\"\necho $m|$e|$y|$z|$w", 5,
+	      "[echo pump on|5*2|1 + 2 + 3|-5|a  b]");
+	check("set: a word that is not a number", "set x a + b\necho never", 5, "{-as line 1: not a number}");
+	check("set: & | and negative %", "set f 0x0F & 6\nset g 0x80 | 1\nset h -7 % 3\nset k 1.5 + 1\necho $f $g $h $k",
+	      5, "[echo 6 129 -1 2.5]");
+	check("set: int32 wraps", "set i 2147483647\nset i $i + 1\necho $i", 5, "[echo -2147483648]");
+	check("set: an operator from a variable is text", "set op +\nset x 1 $op 2\necho $x", 5, "[echo 1 + 2]");
+
+	check("comments",
+	      "echo a # a comment\necho a#b\necho x #$t\necho \"a # b\"\necho $#\n:l # a label\ngoto l\n",
+	      5, "[echo a][echo a#b][echo x #][echo \"a # b\"][echo 0]");
+
+	check("words: a value is one word",
+	      "set s \"a  b\"\nif $s == \"a  b\"\necho same\nend\nset e \"\"\n"
+	      "if $e == \"\"\necho empty\nend\nif \"$e\" == \"\"\necho quoted\nend",
+	      5, "[echo same][echo empty][echo quoted]");
+	check("words: an operator must be written", "set op ==\nif 1 $op 1\necho never\nend", 5,
+	      "{-as line 2: bad argument}");
 
 	check("if else",
 	      "set x 5\nif $x > 3\necho big\nelse\necho small\nend\nif $x == 9\necho "
 	      "nine\nelse\necho other\nend\nif abc == abc\necho text\nend",
 	      5, "[echo big][echo other][echo text]");
 
-	check("if empty and quotes",
-	      "if \"$nope\" == \"\"\necho empty\nend\nif $nope\necho bad\nend\nif 0\necho "
-	      "bad\nend\nif 2\necho two\nend",
-	      5, "[echo empty][echo two]");
+	check("if truth", "if $nope\necho bad\nend\nif 0\necho bad\nend\nif 0x0\necho bad\nend\nif 2\necho two\nend", 5,
+	      "[echo two]");
 
-	check("nested if skip",
-	      "if 0\nif 1\necho a\nelse\necho b\nend\necho c\nelse\necho d\nend\necho e", 5,
+	check("else if",
+	      "set n 0\nrepeat 4\nset n $n + 1\nif $n == 1\necho one\nelse if $n == 2\necho two\n"
+	      "else if $n == 2\necho again\nelse\necho other $n\nend\nend",
+	      5, "[echo one][echo two][echo other 3][echo other 4]");
+	check("else if without else", "if 0\necho a\nelse if 0\necho b\nend\necho c", 5, "[echo c]");
+
+	check("in, and, or",
+	      "if 5 in 0..9\necho a\nend\nif -3 in -5..-1\necho b\nend\nif abc in 0..9\necho bad\nend\n"
+	      "if 0x7F in 0x00..0x7F\necho c\nend\nif 1 == 1 and 2 == 3\necho bad\nend\n"
+	      "if 1 == 1 and 2 == 3 or 4 == 4\necho d\nend\nif 0 or 1\necho e\nend\nif 10 in 0..9\necho bad\nend",
+	      5, "[echo a][echo b][echo c][echo d][echo e]");
+	check("in needs a range", "if 1 in 0\necho never\nend", 5, "{-as line 1: bad argument}");
+
+	check("case",
+	      "set n 0\nrepeat 5\nset n $n + 1\ncase $n\nof 1\necho one\nof 2 0x03\necho two-three\n"
+	      "of 4\nif 1\necho four\nend\nelse\necho other\nend\nend\necho after",
+	      5, "[echo one][echo two-three][echo two-three][echo four][echo other][echo after]");
+	check("case without else", "case zoom\nof a b\necho bad\nend\ncase $nope\nof 1\necho bad\nend\necho after", 5,
+	      "[echo after]");
+	check("case: break from a loop", "set i 0\nwhile 1\nset i $i + 1\ncase $i\nof 3\nbreak\nend\nend\necho $i", 5,
+	      "[echo 3]");
+	check("of without case", "of 1", 5, "{-as line 1: of without case}");
+	check("else without if", "repeat 1\nelse\nend", 5, "{-as line 2: else without if}");
+
+	check("nested if skip", "if 0\nif 1\necho a\nelse\necho b\nend\necho c\nelse\necho d\nend\necho e", 5,
 	      "[echo d][echo e]");
 
 	check("while", "set i 0\nwhile $i < 3\n  echo $i\n  set i $i + 1\nend\necho done", 5,
 	      "[echo 0][echo 1][echo 2][echo done]");
 
-	check("repeat nested",
-	      "repeat 2\n  repeat 2\n    echo x\n  end\n  echo y\nend\nrepeat 0\necho never\nend",
-	      5, "[echo x][echo x][echo y][echo x][echo x][echo y]");
+	check("repeat nested", "repeat 2\n  repeat 2\n    echo x\n  end\n  echo y\nend\nrepeat 0\necho never\nend", 5,
+	      "[echo x][echo x][echo y][echo x][echo x][echo y]");
 
 	check("break",
-	      "set i 0\nwhile 1\n  set i $i + 1\n  if $i == 3\n    break\n  end\nend\necho "
+	      "set i 0\nwhile 1\n  set i $i + 1\n  if $i == 3\n    break\n  else\n    echo $i\n  end\nend\necho "
 	      "$i\nrepeat 5\nbreak\nend\necho out",
-	      5, "[echo 3][echo out]");
+	      5, "[echo 1][echo 2][echo 3][echo out]");
 
-	check("goto", "set n 0\n:top\nset n $n + 1\nif $n < 3\ngoto top\nend\necho $n", 5,
-	      "[echo 3]");
+	check("goto", "set n 0\n:top\nset n $n + 1\nif $n < 3\ngoto top\nend\necho $n", 5, "[echo 3]");
+	check("goto a label from a variable", "set to b\ngoto $to\n:a\necho a\n:b\necho b", 5, "[echo b]");
 
 	check("wait", "echo a\nwait 100\necho b", 50, "[echo a]");
-
 	check("wait long", "echo a\nwait 40000\necho b", 40002, "[echo a][echo b]");
 
 	check("result", "fail\necho $?\nok\necho $?", 5, "[fail][echo -1][ok][echo 0]");
 
 	check("get put", "get p pot\nset q $p * 4\nput led $q\necho $p", 5, "[led 2][echo 0.5]");
+	check("put needs a number", "put led $none", 5, "{-as line 1: not a number}");
 
 	check("read write files", "read t fa\nwrite fb $t\\n$?\necho $t", 5, "[echo hello file]");
-	if (strcmp(file_b, "hello file\n10") != 0) {
-		printf("FAIL file copy: %s\n", file_b);
-		failed++;
-	}
+	expect("read write files: the copy", file_b, "hello file\n10");
 
 	check("missing node", "read t none\necho $?", 5, "[echo -1]");
 
 	check("run task",
-	      "set v 1\nrun blink :blink\nwait 25\nkill blink\necho stop\nexit\n:blink\nwhile "
+	      "set v 1\nrun blink blink\nwait 25\nkill blink\necho stop\nexit\n:blink\nwhile "
 	      "1\nput led $v\nwait 10\nend",
 	      100, "[led 1][led 1][led 1][echo stop]");
+	check("run copies the variables",
+	      "set v 7\nrun child c\nset v 1\nwait 5\necho parent $v\nexit\n:c\necho child $v $0", 20,
+	      "[echo child 7 t][echo parent 1]");
+	check("run in a loop (its label from the jump cache)", "repeat 3\nrun c c\nend\nwait 5\necho done\nexit\n:c\necho child",
+	      20, "[echo child][echo child][echo child][echo done]");
+	check("run: the label without a colon", "run c :c\n:c\necho a", 5, "{-as line 1: not found}");
 
 	check("exit", "echo a\nexit\necho b", 5, "[echo a]");
-
 	check("self kill", "echo a\nkill t\necho b", 5, "[echo a]");
 
+	check("arguments of a text script", "echo [$0] [$#] [$1]", 5, "[echo [t] [0] []]");
+	check("a variable name starts with a letter", "set 1 x", 5, "{-as line 1: bad variable}");
+}
+
+static void test_files(void)
+{
 	check("as from node", "as script", 5, "[echo file 3][echo file 2][echo file 1]");
 	check("as long file", "as long", 20, "[echo long 4]");
 	check("as needs a file", "as pot\necho $?", 20, "{not a file}[echo -1]");
+	check("as with arguments", "as args a b c", 5, "[echo args 3 [a] [b] [c]]");
+	check("as: too many arguments", "as args 1 2 3 4 5 6 7 8 9 10\necho $?", 5, "{bad argument}[echo -1]");
+
+	/* the vfs interpreter: {"exec", path, name} */
+	{
+		char *argv[] = {"exec", "args", "nm", NULL};
+
+		reset();
+		argscript_execute(NULL, 3, argv);
+		verify("vfs interpreter: the task's name", task_named("nm"), "the task nm");
+		run_tasks(5);
+		expect("vfs interpreter", out, "[echo nm 0 [] [] []]");
+	}
+	{
+		char *argv[] = {"a", "b c"};
+
+		reset();
+		argscript_run("cmd", "args", 2, argv);
+		run_tasks(5);
+		expect("argscript_run: an argument with a blank is one word", out,
+		       "[echo cmd 2 [a] [b c] []][echo one word]");
+	}
 
 	/* the last command runs with the script's memory already freed */
 	check("last line frees", "echo a\nstate", 5, "[echo a][freed]");
@@ -528,22 +854,18 @@ int main(void)
 	check("last line in a loop", "repeat 2\nstate\nend", 5, "[held][held]");
 	check("last line kills the script", "echo a\nkill t", 5, "[echo a]");
 
-	check("busy loop yields", "while 1\nend", 3, "");
-
 	check("errors", "set a 1 / 0\necho never", 5, "{-as line 1: divide by zero}");
 	check("modulo of a fraction", "set a 5 % 0.5\necho never", 5, "{-as line 1: divide by zero}");
 	check("error end", "echo a\n\n  # x\nend", 5, "[echo a]{-as line 4: end without block}");
 	check("error missing end", "if 0\necho a", 5, "{-as line 2: missing end}");
-	check("error label", "set a 1\ngoto nowhere", 5, "{-as line 2: not found}");
+	check("error label", "set a 1\ngoto nowhere\necho never", 5, "{-as line 2: not found}");
 
 	/* variables take heap one entry at a time, and only once they exist */
 	check("variables on the heap", "heap\nset a 1\nheap\nset b 2\nset a 3\nheap\necho $a $b", 5,
 	      "[heap][heap +32][heap +32][echo 3 2]");
-	check("variables, the most", "set a 1\nset b 2\nset c 3\nset d 4\nset e 5\nset f 6\nset g 7\n"
-	      "set h 8\nset i 9\necho $a$h$i", 5, "{-as line 9: bad variable}");
-	check("run copies the variables",
-	      "set v 7\nrun child :c\nset v 1\nwait 5\necho parent $v\nexit\n:c\necho child $v", 20,
-	      "[echo child 7][echo parent 1]");
+	check("variables, the most",
+	      "set a 1\nset b 2\nset c 3\nset d 4\nset e 5\nset f 6\nset g 7\nset h 8\nset i 9\necho $a$h$i", 5,
+	      "{-as line 9: bad variable}");
 
 	/* a file is read a line at a time: a script larger than a small board's heap */
 	{
@@ -560,27 +882,17 @@ int main(void)
 	}
 	big_opens = 0;
 	check("as big file", "as big", 20, NULL);
-	/* one open per task call (its lines, up to ARGSCRIPT_STEPS, and the lines a skip passes) and
-	   after each command, not one per line: ~60 lines, 3 of them commands */
-	if (big_opens == 0 || big_opens > 20 || open_files != 0) {
-		printf("FAIL as big file: %u opens (one a task call, not a line), %u left open\n", big_opens, open_files);
-		failed++;
-	} else {
-		printf("ok   as big file: %u opens of the file for its ~190 line reads, none left open\n", big_opens);
-	}
+	char d[128];
+	snprintf(d, sizeof(d), "%u opens of the file for its ~190 line reads, %u left open", big_opens, open_files);
+	verify("as big file: one open a task call", big_opens > 0 && big_opens <= 20 && open_files == 0, d);
 	/* the long line is cut to 95 characters with its indentation, its rest skipped */
-	if (strncmp(out, "[heap][echo 0000", 16) != 0 || strlen(out) != 6 + 94 + 12 + 32 ||
-	    strstr(out, "0][echo big 3]{-as line 58: end without block}") == NULL) {
-		printf("FAIL as big file: %s\n", out);
-		failed++;
-	}
-	if (heap_peak > 160) {
-		printf("FAIL as big file: %u B of heap\n", (unsigned)heap_peak);
-		failed++;
-	} else {
-		printf("ok   as big file: %u B of heap for a %u B script\n", (unsigned)heap_peak,
-		       (unsigned)strlen(big_script));
-	}
+	verify("as big file: its output",
+	       strncmp(out, "[heap][echo 0000", 16) == 0 && strlen(out) == 6 + 94 + 12 + 32 &&
+		       strstr(out, "0][echo big 3]{-as line 58: end without block}") != NULL,
+	       out);
+	/* the state (with its jump cache) and the path: 64-bit pointers here (PIC24: docs/argscript.md) */
+	snprintf(d, sizeof(d), "%u B of heap for a %u B script", (unsigned)heap_peak, (unsigned)strlen(big_script));
+	verify("as big file: its heap", heap_peak <= 200, d);
 
 	/* a file that cannot be opened for a while (a full heap): the same line later; gone: an error */
 	flaky_lose = 5;
@@ -598,12 +910,238 @@ int main(void)
 	streams_main.cwd = 5;
 	argscript_start("t", "as here");
 	run_tasks(10);
-	if (strcmp(out, "[echo a][echo b]") != 0) {
-		printf("FAIL as relative path: %s\n", out);
-		failed++;
-	} else {
-		printf("ok   as relative path\n");
+	expect("as relative path", out, "[echo a][echo b]");
+}
+
+/* the jump cache: a loop over a long skipped block and a label after a long head reads them once */
+static void test_jumps(void)
+{
+	char *p = jumps_script;
+	char *end = jumps_script + sizeof(jumps_script);
+
+	p += snprintf(p, end - p, "set n 0\n");
+	for (int i = 0; i < 40; i++) {
+		p += snprintf(p, end - p, "# head %02d: a long comment before the label, read by every goto\n", i);
 	}
+	p += snprintf(p, end - p, ":top\nset n $n + 1\nif $n > 99\n");
+	for (int i = 0; i < 40; i++) {
+		p += snprintf(p, end - p, "    # body %02d: a long block the if skips in every round\n", i);
+	}
+	p += snprintf(p, end - p, "    echo never\nend\nif $n < 20\n    goto top\nend\necho n $n\n");
+
+	unsigned size = (unsigned)strlen(jumps_script);
+	char d[96];
+
+	jumps_bytes = 0;
+	check("jump cache: a long script", "as jumps", 50, "[echo n 20]");
+	/* without the cache each of the 20 rounds reads both long parts (~100 KB); with it they are read
+	   once, then a round reads its few lines (a line's room of 95 B each) */
+	snprintf(d, sizeof(d), "%u bytes read for 20 rounds of a %u B script", jumps_bytes, size);
+	verify("jump cache: each long part read once", jumps_bytes < 4u * size, d);
+
+	/* more jumps in a loop than the cache holds: still right */
+	check("jump cache: more jumps than entries",
+	      "set i 0\nwhile $i < 3\nset i $i + 1\nif 0\nend\nif 0\nend\nif 0\nend\nif 0\nend\nif 0\nend\n"
+	      "if 0\nend\nif 0\nend\nif 0\nend\nif 0\nend\nif 0\nend\ncase $i\nof 1\necho one\nof 2\necho two\n"
+	      "else\necho $i\nend\nend",
+	      5, "[echo one][echo two][echo 3]");
+}
+
+/* the time budget: lines for about 4 ms per task call, whatever they are */
+static void test_budget(void)
+{
+	char d[80];
+
+	reset();
+	argscript_start("t", "while 1\n  tick\nend");
+	run_tasks(0); /* one task call */
+	snprintf(d, sizeof(d), "%u commands in one call, 20 us a clock read", tick_calls);
+	verify("time budget: a busy loop yields after ~4 ms", tick_calls > 30 && tick_calls < 150, d);
+
+	reset();
+	argscript_start("t", "while 1\n  slow\nend");
+	run_tasks(2); /* three calls */
+	snprintf(d, sizeof(d), "%u slow commands in three calls", tick_calls);
+	verify("time budget: a 5 ms command, then the others", tick_calls == 3, d);
+
+	check("busy loop yields", "while 1\nend", 3, "");
+}
+
+static void test_port(void)
+{
+	char d[64];
+
+	/* the reviewer's server, byte-exact */
+	reset();
+	msg(0, 'A', "00");
+	msg(0, 'B', "02 01");
+	msg(5, 'C', "02 05");
+	msg(5, 'A', "07");
+	argscript_start("cam", camera);
+	run_tasks(10);
+	expect("port: the camera server, IDENTIFY byte-exact", out,
+	       "[>A 80 0c 61 6d 2e 61 74 67 2e 70 65 6c 63 6f 01 00 01 06 43 61 6d 65 72 61]"
+	       "[frame ttyS1 1 00 #20 00 00][>B 82 00][>C ff 02 02][>A ff 07 01]");
+	verify("port: held while the script runs", port_open, "open");
+
+	/* two senders in a row: AUTO answers each */
+	reset();
+	msg(0, 'A', "01");
+	msg(0, 'B', "02");
+	argscript_start("t", "repeat 2\nrecv /drn/193\ntake t u8\nsend /drn/193 0x80 $t\nend\nport\nwait 1");
+	run_tasks(5);
+	expect("port: two senders in a row", out, "[>A 80 01][>B 80 02][port open]");
+	verify("port: closed at the script's end", !port_open && port_closes == 1, "closed once");
+
+	/* recv waits without spinning; a message wakes it */
+	reset();
+	msg(30, 'A', "09 08");
+	argscript_start("t", "recv /drn/193\necho got $?\nwhen\nrecv /drn/193 50\necho $?\nwhen\nport");
+	run_tasks(100);
+	expect("port: recv waits, a message wakes it, MS times out", out, "[echo got 2][@30][echo -1][@81][port closed]");
+	snprintf(d, sizeof(d), "%u task calls, %d polls", script_calls, polls);
+	verify("port: no busy wait", script_calls < 8 && polls < 6, d);
+
+	/* every field type, big-endian */
+	reset();
+	msg(0, 'A', "01 02 03 ff ff fe ff ff ff ff ff ff ff fb");
+	argscript_start("t", "recv /drn/193\ntake a u8\ntake b u16\ntake c i8\ntake d i16\ntake e u32\n"
+			     "take f i32\necho $a $b $c $d $e $f $?\ntake g u8\necho [$g] $?\ntake a u8 @1\necho $a");
+	run_tasks(5);
+	expect("take: numbers", out, "[echo 1 515 -1 -2 4294967295 -5 4][echo [] -1][echo 2]");
+
+	reset();
+	msg(0, 'A', "3f c0 00 00 02 61 62 20 20 68 69 20 74 68 65 72 65 0d 0a");
+	argscript_start("t", "recv /drn/193\ntake g f32\ntake h str8\ntake i word\ntake j text\n"
+			     "echo $g|$h|$i|$j|$?\ntake k word\necho [$k] $?\ntake k str8 @7\necho [$k] $?");
+	run_tasks(5);
+	expect("take: f32 str8 word text, past the end", out, "[echo 1.5|ab|hi|there|8][echo [] -1][echo [] -1]");
+
+	/* pack and send every item type, to a node that is not the port */
+	check("send: items to a node",
+	      "set v -1\nsend /hex 1 u16:0x0203 i8:$v i16:-2 u32:4294967295 i32:-5 f32:1.5 str8:ab\necho $?\n"
+	      "pack 1 2\npack 3\nsend /hex u8:4\nsend /hex\necho $?",
+	      5,
+	      "[hex 01 02 03 ff ff fe ff ff ff ff ff ff ff fb 3f c0 00 00 02 61 62][echo 21]"
+	      "[hex 01 02 03 04][hex][echo 0]");
+	check("send: a word that is not a number", "send /hex zoom", 5, "{-as line 1: not a number}");
+
+	/* the answer overwrites the message */
+	reset();
+	msg(0, 'A', "05 06");
+	argscript_start("t", "recv /drn/193\ntake a u8\npack 0x85\ntake b u8\necho never");
+	run_tasks(5);
+	expect("take after pack: the message is gone", out, "{-as line 4: message gone}");
+	verify("port: closed after an error", !port_open && port_closes == 1, "closed once");
+
+	/* over 160 bytes */
+	reset();
+	msg(0, 'A', "01");
+	argscript_start("t", "recv /drn/193\nrepeat 20\npack str8:abcdefghij\nend\necho never");
+	run_tasks(5);
+	expect("pack: over 160 bytes", out, "{-as line 3: message too long}");
+
+	/* an empty answer is refused by the port (a 0-byte write) */
+	reset();
+	msg(0, 'A', "01");
+	argscript_start("t", "recv /drn/193\nsend /drn/193\necho $?\nwrite /drn/193 ok\necho $?\nexit");
+	run_tasks(5);
+	expect("send: empty refused, write answers on the held port", out, "[echo -1][>A 6f 6b][echo 2]");
+	verify("port: closed at exit", !port_open && port_closes == 1, "closed once");
+
+	/* not a port, busy, one port only */
+	check("recv: no companion .N", "recv /drn/194", 5, "{-as line 1: not a port}");
+	check("recv: N held by another", "recv /drn/195", 5, "{-as line 1: port busy}");
+	reset();
+	msg(0, 'A', "01");
+	argscript_start("t", "recv /drn/193\nrecv /drn/195");
+	run_tasks(5);
+	expect("recv: one port per script", out, "{-as line 2: one port only}");
+
+	/* a server stopped by kill: its handle is the kernel's to close (VFS_FD_TASK=1), else it stays */
+	reset();
+	argscript_start("srv", "recv /drn/193");
+	argscript_start("t", "wait 5\nkill srv\nport");
+	run_tasks(10);
+	expect("kill: the port stays open without VFS_FD_TASK", out, "[port open]");
+	port_open = false;
+}
+
+/* the examples of docs/argscript.md, as they are there (the nodes are this test's fakes) */
+static void test_doc(void)
+{
+	check("doc: blink", "repeat 3\n    put led 1\n    wait 100\n    put led 0\n    wait 100\nend", 1000,
+	      "[led 1][led 0][led 1][led 0][led 1][led 0]");
+	check("doc: selftest (C)", "repeat 3\n    put led 1\n    wait 200\n    put led 0\n    wait 200\nend\n", 2000,
+	      "[led 1][led 0][led 1][led 0][led 1][led 0]");
+	check("doc: variables",
+	      "set port ttyS1\nset baud 115200\n$port -b $baud           # runs: ttyS1 -b 115200\necho result was $?", 5,
+	      "[ttyS1 -b 115200][echo result was 0]");
+	check("doc: set",
+	      "set i 0                  # i = 0\nset i $i + 1             # i = 1\n"
+	      "set half 7 / 2           # 3: whole numbers\nset avg 7 / 2.0          # 3.5\n"
+	      "set flags 0x80 | 3       # 131\nset msg pump on          # text: pump on\n"
+	      "set e 5*2                # text: 5*2\necho $i $half $avg $flags $msg $e",
+	      5, "[echo 1 3 3.5 131 pump on 5*2]");
+	check("doc: conditions",
+	      "set name \"\"\nset mode 2\nif $name == \"\"\n    echo no name yet\nend\n"
+	      "if $mode in 1..3 and $name != admin\n    echo user mode $mode\nend",
+	      5, "[echo no name yet][echo user mode 2]");
+	check("doc: else if",
+	      "set mode 2\nif $mode == 1\n    echo one\nelse if $mode == 2\n    echo two\nelse\n    echo other\nend", 5,
+	      "[echo two]");
+	check("doc: case",
+	      "set key 0x0D\ncase $key\nof 0x0D 0x0A\n    echo enter\nof 0x1B\n    echo escape\nelse\n"
+	      "    echo key $key\nend",
+	      5, "[echo enter]");
+	check("doc: while break",
+	      "set n 0\nwhile $n < 10\n    set n $n + 1\n    if $n == 5\n        break\n    end\nend\n"
+	      "echo stopped at $n       # prints: stopped at 5",
+	      5, "[echo stopped at 5]");
+	check("doc: goto retry",
+	      "set tries 0\n:retry\nset tries $tries + 1\nmount ee0 /mnt/ee\nif $? < 0 and $tries < 3\n    wait 10\n    goto retry\n"
+	      "end\necho tries $tries",
+	      100, "[mount failed][mount failed][mount failed][echo tries 3]");
+	check("doc: two scripts",
+	      "run fast fast\nrun slow slow\nexit\n\n:fast\nwhile 1\n    put led 1\n    wait 100\nend\n\n:slow\n"
+	      "while 1\n    put led 2\n    wait 250\nend",
+	      260, "[led 1][led 2][led 1][led 1][led 2]");
+	check("doc: monitor",
+	      "while 1\n    get v pot\n    set pc $v * 30.3                # 0..3.3 V to 0..100 %\n    if $pc > 80\n"
+	      "        put led 1\n    else\n        put led 0\n    end\n    write lcd $pc\\n\n    wait 200\nend",
+	      500, "[led 0][led 0][led 0]");
+	expect("doc: monitor writes", file_b, "15.15\n15.15\n15.15\n");
+	check("doc: wait with a timeout",
+	      "set t 0\nwhile $t < 50                   # 50 x 100 ms = 5 s\n    read s status\n"
+	      "    if $s == ready\n        break\n    end\n    wait 100\n    set t $t + 1\nend\n"
+	      "if $t >= 50\n    echo timeout\n    exit\nend\necho ready after $t",
+	      5, "[echo ready after 0]");
+
+	/* the server example, with two clients */
+	reset();
+	msg(0, 'A', "00");
+	msg(0, 'A', "02 01");
+	msg(0, 'B', "03 01");
+	argscript_start("srv", "set port /drn/193\nwhile 1\n    recv $port\n    take type u8\n    case $type\n    of 0x00\n"
+			       "        send $port 0x80 str8:am.atg.pelco u16:0x0100 u8:1 str8:Camera\n    of 0x02\n"
+			       "        take dir u8\n        if $dir in 0..2\n            zoom $dir\n"
+			       "            send $port 0x82 $?\n        else\n            send $port 0xFF $type 3\n"
+			       "        end\n    else\n        send $port 0xFF $type 1\n    end\nend");
+	run_tasks(5);
+	expect("doc: server", out,
+	       "[>A 80 0c 61 6d 2e 61 74 67 2e 70 65 6c 63 6f 01 00 01 06 43 61 6d 65 72 61][zoom 1][>A 82 00]"
+	       "[>B ff 03 01]");
+}
+
+int main(void)
+{
+	test_bugs();
+	test_syntax();
+	test_files();
+	test_jumps();
+	test_budget();
+	test_port();
+	test_doc();
 
 	/* the long run tasks left over from the last tests must not leak */
 	reset();
