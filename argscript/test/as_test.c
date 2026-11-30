@@ -709,6 +709,78 @@ static void test_bugs(void)
 	      "[echo 17][echo same][echo ff]");
 }
 
+/* what the independent tester found (argscript/test/as_attack.c) */
+static void test_tester(void)
+{
+	char script[256];
+
+	/* a "" after words that filled the line exactly: its 0 does not fit (ASan: no write past) */
+	for (int pad = 85; pad < 96; pad++) {
+		char lit[96];
+
+		memset(lit, 'x', (size_t)pad - 50);
+		lit[pad - 50] = '\0';
+		snprintf(script, sizeof(script), "set a 12345678901234567890123\nset v $a $a %s \"\"\necho ok", lit);
+		check("tester: an empty word at the line's end", script, 5, NULL);
+	}
+
+	check("tester: a cut keyword line stops",
+	      "send /hex str8:am.atg.pelco u16:0x0100 u8:1 str8:Camera str8:abcdefghijklmnopqrstuvwxyz u16:1234", 5,
+	      "{-as line 1: line too long}");
+	check("tester: a cut command line stops",
+	      "echo 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123", 5,
+	      "{-as line 1: line too long}");
+	check("tester: blanks cut off a line do not matter",
+	      "echo 012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789        ", 5,
+	      "[echo 012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789]");
+
+	check("tester: u32 equal", "if 4294967295 == 4294967294\necho EQUAL\nelse\necho differ\nend", 5, "[echo differ]");
+	check("tester: u32 above int32", "if 2147483647 < 2147483648\necho less\nend\nif -1 < 4294967295\necho less\nend", 5,
+	      "[echo less][echo less]");
+	check("tester: u32 of", "case 4294967294\nof 4294967295\necho WRONG\nof 4294967294\necho right\nend", 5,
+	      "[echo right]");
+	check("tester: u32 against a float", "if 4294967295 > 1.5\necho more\nend", 5, "[echo more]");
+
+	check("tester: repeat 40000", "set n 0\nrepeat 40000\nset n $n + 1\nend\necho $n", 5000, "[echo 40000]");
+	check("tester: repeat over its most", "repeat 65536\necho bad\nend", 5, "{-as line 1: bad argument}");
+
+	check("tester: else if in a case", "case 5\nof 1\necho one\nelse if 0\necho elseif-ran\nend", 5,
+	      "{-as line 4: else without if}");
+	check("tester: of after a case's else", "case 5\nof 1\necho one\nelse\necho e\nof 5\necho five\nend", 5,
+	      "{-as line 6: of without case}");
+	check("tester: of after a case's else, a matching of ran", "case 1\nof 1\necho one\nelse\necho e\nof 5\nend", 5,
+	      "[echo one]{-as line 6: of without case}");
+	check("tester: a second plain else", "if 0\necho a\nelse\necho b\nelse\necho c\nend", 5,
+	      "{-as line 5: else without if}");
+	check("tester: a second plain else, the if ran", "if 1\necho a\nelse\necho b\nelse\necho c\nend", 5,
+	      "[echo a]{-as line 5: else without if}");
+	check("tester: of in an if", "if 0\necho a\nof 1\necho b\nend", 5, "{-as line 3: of without case}");
+	check("tester: a plain else after else if is fine",
+	      "set r 3\nif $r == 1\necho a\nelse if $r == 2\necho b\nelse\necho c\nend", 5, "[echo c]");
+	check("tester: break out of an else part", "while 1\nif 0\necho a\nelse\nbreak\nend\nend\necho out", 5,
+	      "[echo out]");
+	check("tester: if without a condition", "if\necho never\nend\necho after", 5, "{-as line 1: bad argument}");
+	check("tester: while without a condition", "while\nend", 5, "{-as line 1: bad argument}");
+
+	check("tester: a quote inside a word does not hide a comment", "echo it\"s # c", 5, "[echo it\"s]");
+	check("tester: a name over 7 letters is unknown", "set abcdefg 5\necho [$abcdefgh]", 5, "[echo []]");
+	check("tester: $0 of a run child is its task", "run kid kid\nwait 5\nexit\n:kid\necho $0", 10, "[echo kid]");
+
+	/* a text request: its last word without the line end */
+	reset();
+	msg(0, 'A', "7a 6f 6f 6d 20 69 6e 0d 0a");
+	argscript_start("t", "recv /drn/193\ntake a word\ntake b word\ntake c word\necho [$a] [$b] [$c] $?");
+	run_tasks(5);
+	expect("tester: take word in a text line with a line end", out, "[echo [zoom] [in] [] -1]");
+
+	/* an MS over 71.6 min (32 bits of us) still times out */
+	reset();
+	argscript_start("t", "recv /drn/193 4300000\necho $?\nwhen\nwait 1");
+	run_tasks(4400000);
+	expect("tester: recv MS of 72 min", out, "[echo -1][@4300001]");
+	port_open = false;
+}
+
 static void test_syntax(void)
 {
 	check("plain commands", "ttyS1 -b 115200\n\n   # comment\nstd ttyS1", 5, "[ttyS1 -b 115200][std ttyS1]");
@@ -806,7 +878,7 @@ static void test_syntax(void)
 	      100, "[led 1][led 1][led 1][echo stop]");
 	check("run copies the variables",
 	      "set v 7\nrun child c\nset v 1\nwait 5\necho parent $v\nexit\n:c\necho child $v $0", 20,
-	      "[echo child 7 t][echo parent 1]");
+	      "[echo child 7 child][echo parent 1]"); /* $0: its own task's name */
 	check("run in a loop (its label from the jump cache)", "repeat 3\nrun c c\nend\nwait 5\necho done\nexit\n:c\necho child",
 	      20, "[echo child][echo child][echo child][echo done]");
 	check("run: the label without a colon", "run c :c\n:c\necho a", 5, "{-as line 1: not found}");
@@ -877,7 +949,8 @@ static void test_files(void)
 			p += snprintf(p, end - p, "    # line %d of a script far longer than the heap of a small board\n", i);
 		}
 		p += snprintf(p, end - p, "repeat 3\n\tset n $n + 1\nend\n");
-		p += snprintf(p, end - p, "   echo %0120d\n", 7); /* indented, longer than a line: cut */
+		/* indented, longer than a line, cut in its comment: it runs, its rest skipped */
+		p += snprintf(p, end - p, "   echo 7 # %0120d\n", 7);
 		snprintf(p, end - p, "echo big $n\nend\n");
 	}
 	big_opens = 0;
@@ -885,11 +958,8 @@ static void test_files(void)
 	char d[128];
 	snprintf(d, sizeof(d), "%u opens of the file for its ~190 line reads, %u left open", big_opens, open_files);
 	verify("as big file: one open a task call", big_opens > 0 && big_opens <= 20 && open_files == 0, d);
-	/* the long line is cut to 95 characters with its indentation, its rest skipped */
 	verify("as big file: its output",
-	       strncmp(out, "[heap][echo 0000", 16) == 0 && strlen(out) == 6 + 94 + 12 + 32 &&
-		       strstr(out, "0][echo big 3]{-as line 58: end without block}") != NULL,
-	       out);
+	       strcmp(out, "[heap][echo 7][echo big 3]{-as line 58: end without block}") == 0, out);
 	/* the state (with its jump cache) and the path: 64-bit pointers here (PIC24: docs/argscript.md) */
 	snprintf(d, sizeof(d), "%u B of heap for a %u B script", (unsigned)heap_peak, (unsigned)strlen(big_script));
 	verify("as big file: its heap", heap_peak <= 200, d);
@@ -1136,6 +1206,7 @@ static void test_doc(void)
 int main(void)
 {
 	test_bugs();
+	test_tester();
 	test_syntax();
 	test_files();
 	test_jumps();

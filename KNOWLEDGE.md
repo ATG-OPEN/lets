@@ -197,10 +197,10 @@ Other:
 - `make test`: `test_kernel` period checks (lines 333, 725) fail on a heavily loaded Mac (real clock), on main too.
 - One shared stack: on a full PIC24 board about 720 B; `printf()` takes up to 350 B.
 - The default shell password `123456` is public: every product must set its own.
-- ArgScript: `kill` of a server script leaves its port open (claimed) unless `VFS_FD_TASK=1`.
-  With `VFS_FD_TASK=1`, `vfs_poll_wake()` calls `vfs_task_end()` to clear the waiter, which also
-  closes every handle the woken task opened: a `recv` server loses its port at the first wake-up
-  (measured with `make as-rfs` and `-DVFS_FD_TASK=1`; fix: clear only the waiters there). Not fixed.
+- ArgScript: `kill` of a server script leaves its port open (claimed) unless `VFS_FD_TASK=1`
+  (owner decision open). A `recv` server built with `VFS_FD_TASK=1` keeps its port now (see History).
+- ArgScript: a script run by its name (vfs interpreter) gets no `$1..$9`: `posix_run_script()`
+  passes only {"exec", path, name} (owner decision open: forward argv, or argcmd only).
 - ArgScript (13.3 KB linked) does not fit the PIC24FJ64GP202 floor build (about 5 KB left; its first
   version, 6.3 KB, did not fit either): owner decision open.
 
@@ -209,6 +209,14 @@ Other:
 - 2026-11-30: ArgScript v2 (owner-approved review: words first, built-in arguments, int32 and hex,
   case / else if / in / and / or, message ports, jump cache, time budget); host test with a fake
   port, `make as-rfs RFS=../router-fs` on the real router files.
+- 2026-11-30: fixes from the independent tester (`argscript/test/as_attack.c`): a `""` at a full
+  line wrote one byte past `as_line`; a line over 95 characters stops with `line too long` instead
+  of running cut; `take word` stops at `\r` `\n`; u32 values compare exactly; `repeat` up to 65535
+  (more: `bad argument`); `recv MS` counts ms (no wrap after 71.6 min); an else / of after the
+  plain else, `else if` in a case and `if` / `while` without a condition are errors; a quote opens
+  only at a word's start for comments; `$abcdefgh` is unknown; `$0` of a `run` task is its name.
+  Kernel: `vfs_poll_wake()` clears only the waiter (it called `vfs_task_end()`, which with
+  `VFS_FD_TASK=1` closed every handle of the woken task).
 
 - 2026-11-19 (branch `posix-line`): programs above a POSIX line. Chip code only in `port/*`
   (stack hooks, `reboot()`, PIC24 tty/uuid/flash24 moved); /tmp under vfs; the file commands and

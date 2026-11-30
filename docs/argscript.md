@@ -135,8 +135,8 @@ to a command as it is.
 
 | Reference | Value |
 |---|---|
-| `$name` | the variable `name`: 1 to 7 letters, digits or `_`, starting with a letter or `_`; case matters. Unknown: empty |
-| `$0` | the script's name (its task) |
+| `$name` | the variable `name`: 1 to 7 letters, digits or `_`, starting with a letter or `_`; case matters. Unknown (also a longer name): empty |
+| `$0` | the script's name (its task; in a `run` task, that task's name) |
 | `$1` .. `$9` | the script's arguments (`as FILE ARGS`, `argscript_run()`); missing ones are empty |
 | `$#` | how many arguments |
 | `$?` | the result of the last command, I/O statement or `recv` / `take` |
@@ -156,7 +156,7 @@ echo result was $?
 (`2.5`, `1e3`). A number without a point is **whole**: math on two whole numbers is int32 math,
 exact to the last digit and printed without an exponent. Any other number is a float (32 bits,
 7 significant digits). A whole number above 2147483647 (a `u32` field, up to 4294967295) is kept
-exactly as text and in `pack`, but counts as a float in math.
+exactly as text, in `pack` and in comparisons (`if`, `case`, `in`), but counts as a float in math.
 
 ---
 
@@ -230,8 +230,10 @@ else
 end
 ```
 
-`else if COND` is one line and shares the `if`'s `end`. `else if` and `else` are optional. Blocks
-(`if`, `case`, `while`, `repeat`) nest up to 6 deep.
+`else if COND` is one line and shares the `if`'s `end`. `else if` and `else` are optional; the
+plain `else` is the last part (another `else` after it stops the script with `else without if`).
+`if`, `else if` and `while` without a condition stop it with `bad argument`. Blocks (`if`, `case`,
+`while`, `repeat`) nest up to 6 deep.
 
 ---
 
@@ -251,7 +253,8 @@ end
 
 The first `of` that names the value runs, up to the next `of`, `else` or `end`. `of` compares as a
 condition does: numbers as numbers (`of 0x01` matches `1`), anything else as text. `else` runs
-when no `of` matched; without it nothing runs.
+when no `of` matched; without it nothing runs. The `else` is the last part: an `of` after it stops
+the script with `of without case`, and an `else if` in a `case` with `else without if`.
 
 ---
 
@@ -259,7 +262,7 @@ when no `of` matched; without it nothing runs.
 
 ```text
 while COND ... end       checks COND before every round, with the variables as they are now
-repeat N ... end         N rounds; N is read once; 0 or less skips the body
+repeat N ... end         N rounds (at most 65535, more is bad argument); N is read once; 0 or less skips the body
 break                    leaves the innermost while / repeat, from inside if and case too
 goto NAME                goes on after the line :NAME
 ```
@@ -329,7 +332,7 @@ big-endian.
 
 | Statement | Does |
 |---|---|
-| `recv PORT [MS]` | The first time, claims the port: opens it (one owner at a time) and keeps it open while the script runs; it is closed when the script ends (its last line, `exit`, an error). Then waits for the next message: the task sleeps, and the router's `poll()` wakes it. The take cursor goes back to 0. `$?` = the message's length, or -1 after MS ms with none. |
+| `recv PORT [MS]` | The first time, claims the port: opens it (one owner at a time) and keeps it open while the script runs; it is closed when the script ends (its last line, `exit`, an error). Then waits for the next message: the task sleeps, and the router's `poll()` wakes it. The take cursor goes back to 0. `$?` = the message's length, or -1 after (at least) MS ms with none; MS up to 4294967295. |
 | `take VAR TYPE [@N]` | The next field of the message, at the cursor; the cursor moves past it. `@N` puts the cursor at byte N first. Past the end: VAR is empty and `$?` = -1; else `$?` = the bytes taken. |
 | `pack ITEM...` | Adds items to the answer (for long or looped answers). |
 | `send NODE ITEM...` | Adds the items, writes the answer as one message and clears it. To the held port it answers the sender of the message received last. `$?` = bytes written (0: the router's way was full, -1: refused, such as an empty message). |
@@ -342,7 +345,7 @@ big-endian.
 | `u32` `i32` | 4 (u32: up to 4294967295, exact) |
 | `f32` | 4, IEEE float |
 | `str8` | a length byte, then the text |
-| `word` (take only) | the next blank-separated word of a text message |
+| `word` (take only) | the next word of a text message: blanks and the line end (`\r`, `\n`) part words |
 | `text` (take only) | the rest of a text message, without leading blanks and line end; bytes below 0x20 show as `.` |
 
 An item of `pack` and `send` is a bare number, one byte (`0x80`, `$type`), or `TYPE:VALUE`
@@ -425,7 +428,7 @@ not stop the script: check `$?` when it matters. `$?` is set by commands, `read`
 ## Tasks: `run`, `exit`, `kill`
 
 ```text
-run TASK LABEL           start a new script task TASK at :LABEL
+run TASK LABEL           start a new script task TASK at :LABEL ($0 there is TASK)
 exit                     end this script
 ```
 
@@ -498,10 +501,10 @@ line number:
 | `too deep` | more than 6 nested blocks |
 | `missing end` | a skipped block, or one left by `break`, has no `end` |
 | `end without block` | `end` with no open block (often after a `goto` into a block) |
-| `else without if` / `of without case` | `else` outside an `if` or `case`, `of` outside a `case` |
+| `else without if` / `of without case` | `else` outside an `if` or `case`, `of` outside a `case`, `else if` in a `case`, an `else` or `of` after the plain `else` |
 | `break without loop` | `break` outside `while` / `repeat` |
 | `not found` | `goto` or `run` to a label that does not exist |
-| `line too long` | over 95 characters after substitution, or over 16 words |
+| `line too long` | over 95 characters as written (indentation included, a comment after it apart) or after substitution, or over 16 words |
 | `out of memory` | `run`, `recv` or `pack` found no heap or task slot |
 | `not a port`, `port busy`, `one port only` | `recv`: see [Message ports](#message-ports-recv-take-pack-send) |
 | `message gone`, `message too long` | `take` after `pack`; an answer over 160 bytes |
@@ -639,8 +642,9 @@ end
 - **Operators are written, not expanded**: `if 1 $op 1` is `bad argument`.
 - **Variable names** are at most 7 characters, start with a letter or `_`; at most 8 variables
   per script, each up to 23 characters.
-- **Lines are cut at 95 characters** when read (indentation included); a line that grows longer
-  through substitution is an error.
+- **Lines hold 95 characters** (indentation included): a longer line stops the script with
+  `line too long` when it runs, unless only blanks or a comment are past the 95th; a line that grows
+  longer through substitution is an error too.
 - **`as` runs files** (anything `lseek()` can size) under 64 KB. Restart a script after editing
   its file.
 - **Labels are found from the file's start** the first time: keep long comments at the end of a

@@ -52,6 +52,7 @@
 #define AS_MSG_MAX   160u    /* a message (a DRN payload is 1..160 bytes) */
 #define AS_PATH_MAX  64u     /* the longest working directory a relative script path is put after */
 #define AS_FREED     (-2)    /* as_step(): the script's state is freed already */
+#define AS_REPEAT_MAX 65535u /* most rounds of a repeat (its count is 16 bits) */
 
 #if ARGSCRIPT_LINE_SIZE > 256
 #error "ARGSCRIPT_LINE_SIZE: words are found by 8-bit offsets"
@@ -62,7 +63,8 @@ enum {
 	AS_IF = 0,
 	AS_WHILE,
 	AS_REPEAT,
-	AS_CASE
+	AS_CASE,
+	AS_ELSE /* the plain else part of an if or case: no else or of may follow */
 };
 
 /* as_state_t.flags */
@@ -77,9 +79,9 @@ typedef struct {
 
 /* an open if / case / while / repeat */
 typedef struct {
-	uint16_t pos;  /* while: its own line, repeat: first body line */
-	int16_t count; /* repeat: rounds left */
-	uint8_t type;  /* AS_IF, AS_WHILE, AS_REPEAT or AS_CASE */
+	uint16_t pos;	/* while: its own line, repeat: first body line */
+	uint16_t count; /* repeat: rounds left */
+	uint8_t type;	/* AS_IF, AS_WHILE, AS_REPEAT, AS_CASE or AS_ELSE */
 } as_block_t;
 
 /* a jump found once: from the line at `from` to the line at `to` (0: a free entry) */
@@ -101,7 +103,7 @@ struct as_state {
 			     or (`run`) the copy at the end of this block */
 	char *msg;	  /* the message buffer: AS_MSG_MAX bytes, then the held port's path */
 	uint32_t wait;	  /* ms left to sleep */
-	uint32_t since;	  /* recv: when it began to wait (us, the clock's low 32 bits) */
+	uint32_t since;	  /* recv: when it began to wait (ms, the clock's low 32 bits) */
 	int result;	  /* $? */
 	uint16_t pos;	  /* next line */
 	uint16_t line;	  /* current line, for while, jumps and errors */
@@ -126,6 +128,7 @@ static char as_line[ARGSCRIPT_LINE_SIZE];
 static uint8_t as_w[AS_WORDS]; /* a keyword line's words: their offsets in as_line */
 static uint8_t as_n;	       /* how many */
 static uint16_t as_lit;	       /* bit i: word i is literal (no $, no quotes): an operator can be */
+static bool as_cut;	       /* the line in as_raw was longer than ARGSCRIPT_LINE_SIZE - 1 */
 
 static int as_task(void *args, uint64_t system_time);
 
@@ -140,6 +143,12 @@ static bool as_name_char(char c)
 static bool as_blank(char c)
 {
 	return c == ' ' || c == '\t';
+}
+
+/* a blank or a line end: what parts the words of a text message */
+static bool as_sep(uint8_t c)
+{
+	return as_blank((char)c) || c == '\r' || c == '\n';
 }
 
 /* whether `line` starts with the whole word `word` (the first character decides most) */
@@ -210,6 +219,7 @@ typedef struct {
 	int32_t i;
 	float f;
 	bool real;
+	bool whole; /* written as a whole number (then real: over INT32_MAX, i its u32 bits) */
 } as_num_t;
 
 /* whether `t` is a number (and nothing else); its value in *n */
@@ -237,6 +247,7 @@ static bool as_num(const char *t, as_num_t *n)
 	if (ok && !(minus && u > 0x80000000u)) {
 		n->i = (int32_t)(minus ? 0u - u : u);
 		n->real = !minus && u > 0x7FFFFFFFu;
+		n->whole = true;
 		n->f = n->real ? (float)u : (float)n->i;
 
 		return true;
@@ -246,6 +257,7 @@ static bool as_num(const char *t, as_num_t *n)
 
 	n->f = args_float(t, &e);
 	n->real = true;
+	n->whole = false;
 	n->i = (n->f > -2147483648.0f && n->f < 4294967296.0f) ?
 		       ((n->f < 0) ? (int32_t)n->f : (int32_t)(uint32_t)n->f) : 0;
 
@@ -259,7 +271,16 @@ static int as_cmp(const char *a, const char *b)
 	as_num_t y;
 
 	if (as_num(a, &x) && as_num(b, &y)) {
-		if (!x.real && !y.real) {
+		/* whole numbers exactly: one over INT32_MAX (real) is above every int32 */
+		if (x.whole && y.whole) {
+			if (x.real != y.real) {
+				return x.real ? 1 : -1;
+			}
+
+			if (x.real) {
+				return ((uint32_t)x.i > (uint32_t)y.i) - ((uint32_t)x.i < (uint32_t)y.i);
+			}
+
 			return (x.i > y.i) - (x.i < y.i);
 		}
 
@@ -288,13 +309,13 @@ static char *as_tail(const as_state_t *s, unsigned int i)
 	return p;
 }
 
+#if ARGSCRIPT_VARS > 0
 /* the size of the state with its path and arguments (a script `run` keeps its variables after) */
 static size_t as_size(const as_state_t *s)
 {
 	return (size_t)(as_tail(s, s->args + 1u) - (const char *)s);
 }
 
-#if ARGSCRIPT_VARS > 0
 /* frees the variables' block: not the copy `run` put in the state's own block */
 static void as_var_free(as_state_t *s)
 {
@@ -486,14 +507,18 @@ static bool as_fetch(as_state_t *s)
 
 	at += k;
 
+	as_cut = false;
+
 	if (k < n) {
 		at++; /* the '\n' */
 	} else if (n == ARGSCRIPT_LINE_SIZE - 1) {
-		/* longer than as_raw: the rest of it is skipped */
+		/* longer than as_raw: the rest of it is skipped; more than blanks there and the line
+		   cannot run (as_words(), as_expand()), unless what was cut is a comment */
 		char c = 0;
 
 		while (c != '\n' && s->read(s, at, &c, 1) == 1) {
 			at++;
+			as_cut = as_cut || !(c == '\n' || c == '\r' || as_blank(c));
 		}
 	}
 
@@ -510,15 +535,21 @@ static bool as_fetch(as_state_t *s)
 	s->pos = at;
 
 	/* a comment: '#' after a blank and before a blank or the end, not in quotes (so #$a and $#
-	   are no comments); a line that starts with '#' is one whole */
+	   are no comments); a line that starts with '#' is one whole. A quote opens only at a word's
+	   start, as in as_words() */
 	bool quoted = false;
 
+	as_cut = as_cut && as_raw[0] != '#';
+
 	for (unsigned int i = 0; as_raw[0] != '#' && i < k; i++) {
-		quoted ^= (as_raw[i] == '"');
+		if (as_raw[i] == '"' && (quoted || i == 0 || as_blank(as_raw[i - 1]))) {
+			quoted = !quoted;
+		}
 
 		if (!quoted && as_raw[i] == '#' && as_blank(as_raw[i - 1]) &&
 		    (as_raw[i + 1] == '\0' || as_blank(as_raw[i + 1]))) {
 			as_trim(i);
+			as_cut = false; /* what was cut is in the comment */
 			break;
 		}
 	}
@@ -555,17 +586,20 @@ static const char *as_ref(as_state_t *s, const char **r, char *num)
 
 	char name[ARGSCRIPT_NAME_SIZE];
 	unsigned int k = 0;
+	bool longer = false; /* a name too long for a variable: none has it */
 
 	for (p++; as_name_char(*p); p++) {
 		if (k < ARGSCRIPT_NAME_SIZE - 1) {
 			name[k++] = *p;
+		} else {
+			longer = true;
 		}
 	}
 
 	name[k] = '\0';
 	*r = p;
 
-	as_var_t *v = as_var(s, name, false);
+	as_var_t *v = longer ? NULL : as_var(s, name, false);
 
 	return (v == NULL) ? "" : v->text;
 }
@@ -589,6 +623,10 @@ static int as_expand(as_state_t *s)
 	const char *r = as_raw;
 	unsigned int n = 0;
 	char num[12];
+
+	if (as_cut) {
+		return -1;
+	}
 
 	while (*r != '\0') {
 		const char *add = as_ref(s, &r, num);
@@ -616,6 +654,10 @@ static int as_words(as_state_t *s)
 	char num[12];
 
 	as_lit = 0;
+
+	if (as_cut) {
+		return -1;
+	}
 
 	for (;;) {
 		while (as_blank(*r)) {
@@ -652,6 +694,12 @@ static int as_words(as_state_t *s)
 		}
 
 		r += (*r != '\0') ? 1 : 0; /* the closing quote, or the blank */
+
+		/* its 0: as_add() kept room for it only when it added (not for a "") */
+		if (n >= ARGSCRIPT_LINE_SIZE) {
+			return -1;
+		}
+
 		as_line[n++] = '\0';
 		as_lit |= (uint16_t)((lit ? 1u : 0u) << k);
 		k++;
@@ -779,16 +827,53 @@ static int as_error(as_state_t *s, const char *msg)
 	return -1;
 }
 
-/* past the end of the current block (its else / of parts passed over) */
-static int as_over(as_state_t *s)
+/* whether the else line in as_raw is an `else if` */
+static bool as_else_if(void)
 {
-	int k;
+	const char *p = as_raw + 4;
 
-	do {
-		k = as_hop(s);
-	} while (k == AS_K_ELSE || k == AS_K_OF);
+	while (as_blank(*p)) {
+		p++;
+	}
 
-	return (k == AS_K_END) ? 0 : as_error(s, "missing end");
+	return as_is(p, "if");
+}
+
+/* the else / of (keyword k) just fetched in a block of `type`: an error where it cannot be (an of
+   outside a case, an else if in a case, anything after the plain else) */
+static int as_part(as_state_t *s, int k, uint8_t type)
+{
+	bool ok = (k == AS_K_OF) ? type == AS_CASE : (type == AS_IF || (type == AS_CASE && !as_else_if()));
+
+	return ok ? 0 : as_error(s, (k == AS_K_OF) ? "of without case" : "else without if");
+}
+
+/* the block type after the part (keyword k) just fetched in a block of `type` */
+static uint8_t as_after(int k, uint8_t type)
+{
+	return (k == AS_K_ELSE && !as_else_if()) ? AS_ELSE : type;
+}
+
+/* past the end of the current block of `type` (its else / of parts passed over) */
+static int as_over(as_state_t *s, uint8_t type)
+{
+	for (;;) {
+		int k = as_hop(s);
+
+		if (k == AS_K_END) {
+			return 0;
+		}
+
+		if (k < 0) {
+			return as_error(s, "missing end");
+		}
+
+		if (as_part(s, k, type) < 0) {
+			return -1;
+		}
+
+		type = as_after(k, type);
+	}
 }
 
 /* moves to the line after :name; drops the open blocks. A literal name is kept in the jump cache */
@@ -880,6 +965,10 @@ static int as_term(unsigned int *i)
 /* the condition from word i: terms joined by and / or, left to right. 1, 0, -1 bad */
 static int as_cond(unsigned int i)
 {
+	if (i >= as_n) {
+		return -1; /* no condition */
+	}
+
 	int r = as_term(&i);
 
 	while (r >= 0 && i < as_n) {
@@ -904,7 +993,7 @@ static int as_cond(unsigned int i)
 }
 
 /* opens a block */
-static int as_push(as_state_t *s, uint8_t type, uint16_t pos, int16_t count)
+static int as_push(as_state_t *s, uint8_t type, uint16_t pos, uint16_t count)
 {
 	if (s->depth >= ARGSCRIPT_DEPTH) {
 		return as_error(s, "too deep");
@@ -919,6 +1008,23 @@ static int as_push(as_state_t *s, uint8_t type, uint16_t pos, int16_t count)
 	return 0;
 }
 
+/* into the plain else part just fetched: an error first when more than its end follows */
+static int as_else(as_state_t *s)
+{
+	uint16_t pos = s->pos;
+	uint16_t line = s->line;
+	int k = as_hop(s);
+
+	if (k != AS_K_END) {
+		return (k < 0) ? as_error(s, "missing end") : as_part(s, k, AS_ELSE);
+	}
+
+	s->pos = pos;
+	s->line = line;
+
+	return as_push(s, AS_ELSE, 0, 0);
+}
+
 /* an if whose condition is false: the first else if that holds, or the else, or past the end */
 static int as_if_false(as_state_t *s)
 {
@@ -929,8 +1035,12 @@ static int as_if_false(as_state_t *s)
 			return 0;
 		}
 
-		if (k != AS_K_ELSE) {
+		if (k < 0) {
 			return as_error(s, "missing end");
+		}
+
+		if (as_part(s, k, AS_IF) < 0) {
+			return -1;
 		}
 
 		if (as_words(s) < 0) {
@@ -944,7 +1054,7 @@ static int as_if_false(as_state_t *s)
 		}
 
 		if (c > 0) {
-			return as_push(s, AS_IF, 0, 0);
+			return (as_after(k, AS_IF) == AS_ELSE) ? as_else(s) : as_push(s, AS_IF, 0, 0);
 		}
 	}
 }
@@ -964,12 +1074,16 @@ static int as_case(as_state_t *s)
 			return 0;
 		}
 
-		if (k == AS_K_ELSE) {
-			return as_push(s, AS_CASE, 0, 0);
+		if (k < 0) {
+			return as_error(s, "missing end");
 		}
 
-		if (k != AS_K_OF) {
-			return as_error(s, "missing end");
+		if (as_part(s, k, AS_CASE) < 0) {
+			return -1;
+		}
+
+		if (k == AS_K_ELSE) {
+			return as_else(s);
 		}
 
 		if (as_words(s) < 0) {
@@ -1013,7 +1127,7 @@ static int as_break(as_state_t *s)
 {
 	int k = s->depth - 1;
 
-	while (k >= 0 && (s->block[k].type == AS_IF || s->block[k].type == AS_CASE)) {
+	while (k >= 0 && s->block[k].type != AS_WHILE && s->block[k].type != AS_REPEAT) {
 		k--;
 	}
 
@@ -1021,15 +1135,14 @@ static int as_break(as_state_t *s)
 		return as_error(s, "break without loop");
 	}
 
-	int ends = s->depth - k;
-
-	s->depth = (uint8_t)k;
-
-	while (ends-- > 0) {
-		if (as_over(s) < 0) {
+	/* the open blocks from the innermost out to the loop, each passed to its end */
+	for (int j = s->depth - 1; j >= k; j--) {
+		if (as_over(s, s->block[j].type) < 0) {
 			return -1;
 		}
 	}
+
+	s->depth = (uint8_t)k;
 
 	return 0;
 }
@@ -1282,7 +1395,8 @@ static int as_recv(as_state_t *s)
 		return as_error(s, "one port only");
 	}
 
-	uint32_t now = (uint32_t)task_get_system_time();
+	/* in ms: 32 bits of us would last only 71 min, an MS can be longer */
+	uint32_t now = (uint32_t)(task_get_system_time() / 1000u);
 
 	if ((s->flags & AS_F_RECV) == 0u) {
 		s->flags |= AS_F_RECV;
@@ -1297,13 +1411,14 @@ static int as_recv(as_state_t *s)
 	s->len = (n > 0) ? (uint8_t)n : 0u;
 
 	if (n == 0) {
-		as_num_t ms;
-		uint32_t most = (as_num(as_word(2), &ms) && ms.i >= 0) ? (uint32_t)ms.i : UINT32_MAX;
-		uint32_t gone = (now - s->since) / 1000u;
+		as_num_t x;
+		uint32_t most = (as_num(as_word(2), &x) && x.i >= 0) ? (uint32_t)x.i : UINT32_MAX;
+		uint32_t gone = now - s->since;
 
-		/* nothing yet: this line again, when poll() wakes the task or the time is up */
-		if (gone < most) {
-			uint32_t left = (most - gone < AS_WAIT_MAX) ? most - gone : AS_WAIT_MAX;
+		/* nothing yet: this line again, when poll() wakes the task or the time is up (at least MS
+		   ms: part of the ms it began in was gone already) */
+		if (most != 0u && gone <= most) {
+			uint32_t left = (most - gone < AS_WAIT_MAX) ? most - gone + 1u : AS_WAIT_MAX;
 
 			s->pos = s->line;
 #if VFS_POLL
@@ -1404,13 +1519,14 @@ static int as_take(as_state_t *s)
 		n = 1u + p[0];
 		as_var_bytes(v, p + 1, p[0], false);
 	} else if (t == AS_T_WORD) {
+		/* blanks and the line end part words */
 		unsigned int w;
 
-		while (n < left && p[n] == ' ') {
+		while (n < left && as_sep(p[n])) {
 			n++;
 		}
 
-		for (w = n; n < left && p[n] != ' '; n++) {
+		for (w = n; n < left && !as_sep(p[n]); n++) {
 		}
 
 		if (n == w) {
@@ -1556,8 +1672,13 @@ static int as_run(as_state_t *s)
 		return as_error(s, "bad argument");
 	}
 
-	/* one block, the new task's: the state, then a copy of the variables */
-	size_t size = as_size(s);
+	/* one block, the new task's: the state with its name as $0, then a copy of the variables */
+	const char *zero = as_tail(s, 0);
+	const char *one = as_tail(s, 1);
+	size_t head = (size_t)(zero - (const char *)s); /* the state and the file's path */
+	size_t len = strlen(name) + 1u;
+	size_t args = (size_t)(as_tail(s, s->args + 1u) - one);
+	size_t size = head + len + args;
 	size_t vars = (ARGSCRIPT_VARS > 0) ? s->vars * sizeof(as_var_t) : 0u;
 	as_state_t *c = malloc(size + vars);
 
@@ -1565,7 +1686,9 @@ static int as_run(as_state_t *s)
 		return as_error(s, "out of memory");
 	}
 
-	memcpy(c, s, size);
+	memcpy(c, s, head);
+	memcpy((char *)c + head, name, len);
+	memcpy((char *)c + head + len, one, args);
 	c->wait = 0;
 	c->msg = NULL;
 	c->port = -1;
@@ -1688,18 +1811,18 @@ static int as_step(as_state_t *s)
 			return as_push(s, (k == AS_K_IF) ? AS_IF : AS_WHILE, s->line, 0);
 		}
 
-		return (k == AS_K_IF) ? as_if_false(s) : as_over(s);
+		return (k == AS_K_IF) ? as_if_false(s) : as_over(s, AS_WHILE);
 
 	case AS_K_ELSE:
 	case AS_K_OF:
 		/* the part before ran: leave over the others */
-		if (top != AS_CASE && (k == AS_K_OF || top != AS_IF)) {
-			return as_error(s, (k == AS_K_OF) ? "of without case" : "else without if");
+		if (as_part(s, k, top) < 0) {
+			return -1;
 		}
 
 		s->depth--;
 
-		return as_over(s);
+		return as_over(s, as_after(k, top));
 
 	case AS_K_CASE:
 		return as_case(s);
@@ -1708,13 +1831,19 @@ static int as_step(as_state_t *s)
 		return as_end(s);
 
 	case AS_K_REPEAT:
-		c = as_num(as_word(1), &n) ? ((n.i > 32767) ? 32767 : (int)n.i) : 0;
+		c = as_num(as_word(1), &n) ? 1 : 0;
 
-		if (c > 0) {
-			return as_push(s, AS_REPEAT, s->pos, (int16_t)c);
+		if (c > 0 && n.f > (float)AS_REPEAT_MAX) {
+			return as_error(s, "bad argument");
 		}
 
-		return as_over(s);
+		c = (c > 0) ? (int)n.i : 0;
+
+		if (c > 0) {
+			return as_push(s, AS_REPEAT, s->pos, (uint16_t)c);
+		}
+
+		return as_over(s, AS_REPEAT);
 
 	case AS_K_BREAK:
 		return as_break(s);
