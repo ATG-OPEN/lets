@@ -137,6 +137,68 @@ so the board comes back and `top` shows `reset trap 2 (in: shell)` (MCC's codes:
 1 stack, 2 address, 3 math). A project with its own trap handlers calls `task_trap(code)` from
 them, and sets `-DLETS_WDT_NO_TRAPS` if it defines `TRAPS_halt_on_error()` itself.
 
+## Clock guard
+
+`port/pic24/clkguard.c` (`clkguard.h`) checks the system clock against the 31 kHz LPRC and resets
+the chip when it is far off. On the bench a PIC24FJ1024GA606 board (SCU-IO) ran 3.3 x fast after a
+24 V switch-on transient, with every clock register as it should be (OSCCON, CLKDIV, OSCTUN; PLL
+locked): nothing in the chip noticed. The guard is a PIC24 port file, on in a project that links it
+and makes the two calls; it knows no board.
+
+```c
+#include "port/pic24/clkguard.h"
+
+LETS_STORAGE(20, 64, 32, 0, 160, 12288);
+LETS_CLKGUARD(16000000, 0, 0, 0);  // nominal Fcy Hz, percent, resets in a row, delay ms (0: LETS's)
+
+int main(void)
+{
+    clkguard_early();               // first: Timer1 on the LPRC, ~1 s wait, the boot record
+    SYSTEM_Initialize();            // MCC: the clock switch, pins, timers
+    ...
+    task_initialize(system_time_get);
+    vfs_initialize();
+    clkguard_start();               // the first check, then about every second; `clk`
+    ...                             // boards, file systems, the rc
+    tasks_start();
+}
+```
+
+| | |
+|---|---|
+| `clkguard_early()` | the first call in `main()`. Timer1 on the LPRC (TECS LPRC, 1:64, ~2 ms a tick), then `DELAY_MS` (1000) of busy waiting timed by the LPRC, whatever the reset clock is (bounded at `DELAY_MS` x 16,000 cycles if the LPRC never counts), so the supply settles before the clock switch and before any pin is set; at every reset, not only power-on. The boot is recorded with RCON, read before LETS clears it, and the clock before the switch (`pre`, kHz). |
+| `clkguard_start()` | after `task_initialize()` and `vfs_initialize()`, before the rc (best right after them, before file systems and board set-up). Records OSCCON, CLKDIV, OSCTUN after the switch, measures the clock over 32 LPRC ticks (~66 ms) and registers `clk`. |
+| the periodic check | about every second from `port_wdt_kick()` (`port/pic24/wdt.c`, through `port_wdt_kick_hook`): no task slot. It measures only outside a task, so a long call kicking through `task_busy()` (a flash rewrite) is never reset in the middle; the next loop does it. |
+| a fault | the clock off by more than `PERCENT` (40) from nominal: a record (ratio, uptime, boot, RCON, OSCCON, CLKDIV, OSCTUN), then `port_wdt_reset_now()`. After `RESETS` (5) such resets in a row with no good measurement between them the board stays up and records one fault a boot. |
+| `clk` | the clock now and at the last check, in Hz (or % of nominal with `FCY_HZ` 0), the counters, the last 4 boots (`pre`, the registers, `oswen` = a switch still pending, `lock` = PLL locked) and the last 4 faults; `clk clear` starts the record again. |
+
+What is measured is the scheduler's own clock (`task_get_system_time()`, a timer on Fcy) against
+the LPRC, as a ratio: 1000 per mille is the clock the project believes it has. `FCY_HZ` only turns
+it into Hz for `clk`. The LPRC is +-20 % (DS30010074H, F21), so 40 % trips on a clock really off by
+about 17 % or more, never on the LPRC alone.
+
+The record (a boot counter, 4 boots, 4 faults: 134 B) is `LETS_NOINIT` RAM: MCLR, brown-out,
+watchdog, software and trap resets keep it, a power-on reset (RCON POR) or a broken magic word
+starts it again. RCON is only read: LETS clears it in `task_initialize()`, and the guard resets only
+after that, so `top` shows `reset software` and no POR flag is left for the next boot to take
+for a power-on.
+
+`LETS_CLKGUARD_OFF()` instead: the calls do nothing (no Timer1, no wait, no record, no `clk`).
+Out of range settings stop the build (percent 5..90, resets up to 100, delay up to 4000 ms).
+
+The guard owns Timer1 (MCC must not generate `tmr1.c`; `clkguard_start()` takes it back if the
+project's start-up changed it), and `clk` takes a node slot (`LETS_STORAGE()` NODES). Cost on
+a PIC24FJ1024GA606 board (XC16 -O1): 2.2 KB of program memory, 150 B of RAM; `wdt.c`'s hook costs
+every PIC24 project 12 B and 2 B of RAM.
+
+**Chips.** Timer1's LPRC source is a chip detail: on the PIC24FJ1024GA610/GB610 family (PIC24FJ128
+to 1024 GA606, GA610, GB606, GB610) T1CON TECS = 10 is the LPRC (DS30010074H, Register 12-1: 11
+TxCK, 10 LPRC, 01 T1CK, 00 SOSC). Any other chip stops the build at `clkguard.c` until its data sheet
+is checked and the chip added there: other PIC24FJ with TECS (GB412, GL306, GP202 families) may
+have the same meaning but are not checked; dsPIC33CK/CH have TECS with other meanings (no LPRC);
+PIC24FJ GA0xx, PIC24E/H and dsPIC33E/F have no TECS (Timer1 runs only from Fcy, SOSC or T1CK: the
+guard would need another LPRC-clocked counter, or an external reference).
+
 ## Limits
 
 LETS must run on 64 KB of program memory and 8 KB of RAM, and a PIC24FJ64GP202 build is the one

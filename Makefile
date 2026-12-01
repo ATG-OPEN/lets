@@ -99,12 +99,20 @@ build/test_tty_dpx: tests/test_tty_dpx.c opt/tty_dpx.h | build
 build/test_tty: tests/test_tty.c tests/pic24/xc.h port/pic24/tty.c opt/tty.h opt/tty_dpx.h | build
 	$(CC) $(CFLAGS) $(SAN) -DTTY_PORTS=2 -Itests/pic24 tests/test_tty.c -lpthread -o $@
 
+# the PIC24 clock guard on fake registers and a fake time (tests/pic24clk), with the kernel; and off
+CLKG    = -DCLKGUARD_HOST_TEST -Itests/pic24clk
+build/test_clkguard: tests/test_clkguard.c tests/pic24clk/xc.h port/pic24/clkguard.c port/pic24/clkguard.h $(KERNEL) | build
+	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) $(CLKG) tests/test_clkguard.c $(KERNEL) -lm -o $@
+
+build/test_clkguard_off: tests/test_clkguard.c tests/pic24clk/xc.h port/pic24/clkguard.c port/pic24/clkguard.h $(KERNEL) | build
+	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) $(CLKG) -DTEST_OFF tests/test_clkguard.c $(KERNEL) -lm -o $@
+
 LIBS    = $(wildcard lib/*.c) $(wildcard opt/*.c)
 
 libs: | build
 	for f in $(LIBS); do $(CC) $(CFLAGS) $(PRELUDE) -Werror -c $$f -o build/$$(basename $$f .c).o || exit 1; done
 
-test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx libs
+test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off libs
 	./build/test_kernel
 	./build/test_storage
 	./build/test_sleep
@@ -116,6 +124,8 @@ test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build
 	./build/test_nrf52
 	./build/test_tty
 	./build/test_tty_dpx
+	./build/test_clkguard
+	./build/test_clkguard_off
 	$(CC) $(CFLAGS) $(PRELUDE) -Werror -fsyntax-only -DTTY_PORTS=2 -DTTY_DPX_AUTO=0 -Itests/pic24 port/pic24/tty.c
 	for f in $(KERNEL); do $(CC) $(CFLAGS) $(NOFS) $(PRELUDE) -Werror -fsyntax-only -DVFS_PROC=0 -DVFS_POLL=0 -DBIN_DATE=0 -DBIN_TOP=0 -DBIN_FILES=0 $$f || exit 1; done
 	$(MAKE) -C lib/test

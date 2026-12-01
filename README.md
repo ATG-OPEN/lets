@@ -86,7 +86,9 @@ on Cortex-M add `-I lets/include`. Add `lib/app.c` (`lets_spawn()`) to the proje
 Add `kernel/`, `bin/`, `vfs/node.c`, `vfs/vfs.c`, `vfs/posix.c`, `vfs/tmp.c`, `vfs/proc.c`, `vfs/sys.c` (the node `sys`, if used),
 `lib/args.c` and `port/pic24/wdt.c` (the watchdog, reset-cause and stack hooks; needed with or without
 `LETS_WDT`) to your MPLAB X project (XC16), plus any `opt/` node your board uses (the PIC24 UART
-`opt/tty.h` is `port/pic24/tty.c`; the device ID is `port/pic24/uuid.c`). Without
+`opt/tty.h` is `port/pic24/tty.c`; the device ID is `port/pic24/uuid.c`; the clock guard, which
+resets a PIC24FJ GA6xx/GB6xx whose clock runs far off, is `port/pic24/clkguard.c`, docs/porting.md
+"Clock guard"). Without
 tfs define `VFS_NO_TFS`; with it add `vfs/tfs.c`, `vfs/tfsvfs.c` and the memory drivers from
 `vfs/dev/` (`vfs/dev/flash24.c` with `port/pic24/flash24.c`). A project from before 2026-11-19
 changes: `bin/tmp.c` -> `vfs/tmp.c`, `vfs/bin.c` -> `bin/bin.c`, `vfs/ed.c` -> `bin/ed.c`,

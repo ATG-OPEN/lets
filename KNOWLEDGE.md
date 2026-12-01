@@ -10,7 +10,7 @@ runs_on: []
 languages: [c]
 tags: [kernel, mcu, shell, scheduler, script]
 status: active
-updated: 2026-11-18
+updated: 2026-12-01
 ---
 
 # LETS
@@ -52,6 +52,17 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   Port hooks (all logic in `task.c`): `port_wdt_start(ms)`, `port_wdt_kick()` (every loop, also
   LETS_WDT 0), `port_wdt_reset_now()`, `port_wdt_reset_cause(&raw)`: PIC24 `port/pic24/wdt.c`
   (every PIC24 project must link it; also MCC's `TRAPS_halt_on_error`), EFR32 `port/efr32`, PC weak stubs.
+- **Clock guard** (PIC24, `port/pic24/clkguard.c/.h`, owner 2026-12-01 "LETS PIC24 port", from
+  drn-boards diag-clock-20261201): `LETS_CLKGUARD(fcy_hz, percent, resets, delay_ms)` once in main.c
+  (0 = 40 %, 5, 1000 ms; `LETS_CLKGUARD_OFF()`), `clkguard_early()` first in main() (Timer1 on the
+  LPRC, ~1 s LPRC-timed wait at every reset, boot record), `clkguard_start()` after
+  `task_initialize()` + `vfs_initialize()` (first check, `clk` / `clk clear`). The scheduler's
+  clock against the LPRC every ~1 s from `port_wdt_kick()` (`port_wdt_kick_hook`, no task slot,
+  never inside a task / `task_busy()`); off > percent: fault record + `port_wdt_reset_now()` (top:
+  `reset software`), at most `resets` in a row, then stays up. Record in `LETS_NOINIT` RAM, POR
+  clears it; RCON only read. Owns Timer1. Chips: PIC24FJ GA6xx/GB6xx only (TECS 10 = LPRC,
+  DS30010074H), any other `#error` (docs/porting.md "Clock guard"). Host test
+  `tests/test_clkguard.c` (fake registers `tests/pic24clk`, the real kernel). Not run on hardware.
 - **Nodes** (`vfs/vfs.h`): `vfs_node_create(name, hidden, args, &handlers)`,
   `vfs_register_app("/opt/name", execute)`, `vfs_blk_register()`; `vfs_peer_new()` - a driver
   signals a new peer on an input (the shell then asks its password again).
@@ -129,7 +140,7 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   `dev/` (25xx EEPROM, 23xx SRAM, SST25 flash, PIC24FJ flash, RAM disk, partitions).
 - `argscript/` - the script language. `lib/` - portable libraries.
 - `port/` - `host`, `cortex-m`, `efr32` (ZG23 linker script, flash, syscalls, watchdog), `nrf52`,
-  `pic24` (`wdt.c`: watchdog / reset-cause hooks).
+  `pic24` (`wdt.c`: watchdog / reset-cause hooks, `clkguard.c`: the clock against the LPRC).
 - `docs/` - `kernel.md`, `vfs.md`, `argscript.md`, `porting.md`, `linux.md`.
 - `examples/host/`, `tests/` - PC demos and host tests.
 
@@ -205,6 +216,12 @@ Other:
   version, 6.3 KB, did not fit either): owner decision open.
 
 ## History
+
+- 2026-12-01: PIC24 clock guard (`port/pic24/clkguard.c`), from the bench diagnostic of drn-boards
+  diag-clock-20261201 (SCU-IO 3.3 x fast after a 24 V switch-on, recovered by its reset); in the
+  port, chip-level, settings by `LETS_CLKGUARD()`; the periodic check moved from a task to the
+  kick hook; the Fcy counter is now the scheduler's clock (no MCC TMR2 dependency); the guard
+  never writes RCON. Host test + XC16 GA606 build (pic24m-universal links: +2.2 KB, +150 B RAM).
 
 - 2026-11-30: ArgScript v2 (owner-approved review: words first, built-in arguments, int32 and hex,
   case / else if / in / and / or, message ports, jump cache, time budget); host test with a fake

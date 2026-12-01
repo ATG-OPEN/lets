@@ -11,8 +11,14 @@
  * the watchdog on. A board with its own hooks leaves this file out.
  */
 #include "../../kernel/task.h"
+#include "clkguard.h"
 
 #include <xc.h>
+#include <stddef.h>
+
+/* the clock guard's periodic check (clkguard.c), once clkguard_start() set it: every loop's
+   kick calls it, so it needs no task; NULL without the guard */
+void (*port_wdt_kick_hook)(void) = NULL;
 
 #define WDT_RESET_FLAGS 0xC2DFu /* in RCON: the flags, not the settings */
 
@@ -47,6 +53,9 @@ void port_wdt_start(uint16_t ms)
 void port_wdt_kick(void)
 {
 	WDTCONH = 0x5743u;
+	if (port_wdt_kick_hook != NULL) {
+		port_wdt_kick_hook();
+	}
 }
 #else
 void port_wdt_start(uint16_t ms)
@@ -59,6 +68,9 @@ void port_wdt_start(uint16_t ms)
 void port_wdt_kick(void)
 {
 	__asm__ volatile("clrwdt");
+	if (port_wdt_kick_hook != NULL) {
+		port_wdt_kick_hook();
+	}
 }
 #endif
 
