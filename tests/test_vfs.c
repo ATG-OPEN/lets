@@ -923,6 +923,28 @@ static void test_tree(void)
 		const char *none = "abc";
 		CHECK(args_float(none, &end) == 0 && end == none);
 		CHECK(args_float("-", &end) == 0 && *end == '-');
+		/* rounded once, as strtof(): up to 18 digits, 10^-1..10^-11 by a 64-bit division */
+		CHECK(args_float("69.08770823", NULL) == 69.08770823f && args_float("2.253589483", NULL) == 2.253589483f);
+		CHECK(args_float("0.33333334", NULL) == 1.0f / 3 && args_float("0.3333333", NULL) != 1.0f / 3);
+		CHECK(args_float("3.07235835617924839", NULL) == 3.07235835617924839f);
+		CHECK(args_float("0.00123456789", NULL) == 0.00123456789f && args_float("-1e-3", NULL) == -0.001f);
+		CHECK(args_float("16777217", NULL) == 16777216.0f && args_float("123456789012", NULL) == 123456789012.0f);
+		CHECK(args_float("0.000", NULL) == 0 && args_float("1e40", NULL) > 3.4e38f);
+		/* every float from 0.001 up is read back from its %.9g text (a sample of them) */
+		{
+			unsigned bad = 0;
+
+			for (uint32_t u = 0x3A83126Fu; u < 0x5F800000u; u += 4099u) {
+				float f;
+				char t[24];
+
+				memcpy(&f, &u, sizeof(f));
+				snprintf(t, sizeof(t), "%.9g", (double)f);
+				bad += (args_float(t, NULL) != f) ? 1u : 0u;
+			}
+
+			CHECK(bad == 0);
+		}
 	}
 
 	/* system time */

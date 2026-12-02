@@ -840,7 +840,8 @@ static const char camera[] =
 static void test_bugs(void)
 {
 	/* the bugs the review found with the interpreter */
-	check("bug: a comment after set", "set v 1.1\nset pc $v * 30.3   # volts\necho $pc", 5, "[echo 33.33]");
+	/* 1.1 x 30.3 in float is 33.329998, not the float of 33.33: kept (and shown) exactly */
+	check("bug: a comment after set", "set v 1.1\nset pc $v * 30.3   # volts\necho $pc", 5, "[echo 33.329998]");
 	check("bug: a counter past 1e7",
 	      "set i 9999999\nset i $i + 1\nset i $i + 1\necho $i\nset j 16777217\nset j $j + 1\necho $j", 5,
 	      "[echo 10000001][echo 16777218]");
@@ -1231,6 +1232,13 @@ static void test_port(void)
 	run_tasks(5);
 	expect("take: f32 str8 word text, past the end", out, "[echo 1.5|ab|hi|there|8][echo [] -1][echo [] -1]");
 
+	/* a float 7 digits do not tell apart (1/3: 0.3333333 reads back as another float) */
+	reset();
+	msg(0, 'A', "3e aa aa ab");
+	argscript_start("t", "recv /drn/193\ntake g f32\necho $g\nsend /hex f32:$g");
+	run_tasks(5);
+	expect("take: an f32 exactly", out, "[echo 0.33333334][hex 3e aa aa ab]");
+
 	/* pack and send every item type, to a node that is not the port */
 	check("send: items to a node",
 	      "set v -1\nsend /hex 1 u16:0x0203 i8:$v i16:-2 u32:4294967295 i32:-5 f32:1.5 str8:ab\necho $?\n"
@@ -1294,6 +1302,15 @@ static void test_stream(void)
 	      5, "[hex ff ff 03 01 01 00]");
 	check("send: a float to u16 (truncated)", "set z 1000 * 1.5\nset y $z + 0.75\nsend /hex u16:$y u8:$y", 5,
 	      "[hex 05 dc dc]");
+	/* a float result is kept as the fewest digits (7..9) that read back as the same float, so a
+	   chain of steps is C's float math: exp.c's zoom position of 2.892 deg is 64908 (7-digit text
+	   between the steps gave 64909), its beam value of 1.0848 deg 7999 - 6972 = 1027 (gave 1028) */
+	check("float: steps keep the float", "set a 2.892 * -980.562\nset a $a + 67744.78\nsend /hex u16:$a", 5,
+	      "[hex fd 8c]");
+	check("float: beam steps", "set b 1.0848 - 72\nset b $b * -7000\nset b $b / -71.2\nset b $b + 8000\n"
+	      "send /hex u16:$b", 5, "[hex 04 03]");
+	check("float: shortest text", "set a 0.1 * 3\nset b 1 / 3.0\nset c 2.892 * -980.562\necho $a $b $c", 5,
+	      "[echo 0.3 0.33333334 -2835.7854]");
 	check("send: an unknown type", "send /hex u24:5 sum9", 5, "{-as line 1: not a number}");
 	check("send: sum8 bad argument", "send /hex 1 sum8:x", 5, "{-as line 1: bad argument}");
 	check("pack: msg, the message after the answer's start", "send /hex 1 2 3 4\npack 9\nsend /hex msg", 5,

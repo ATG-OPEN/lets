@@ -83,13 +83,64 @@ int args_parse_path(char *input, uint8_t *path, int max_length)
 	return count;
 }
 
+/*
+ * m x 10^k as a float, rounded once as strtod() would when m x 10^k fits 64 bits or 10^-k fits
+ * the 64-bit division (k -11..-1: every 9-digit number from 0.001 up). Else the last digit may
+ * differ: a smaller number is divided further in float, a longer fraction drops digits past the
+ * 9th first.
+ */
+static float args_scale(uint64_t m, int k)
+{
+	int j = (k < 0) ? -k : k;
+	float place = 1;
+
+	if (m == 0) {
+		return 0;
+	}
+
+	if (k >= 0) {
+		for (; j > 0 && m <= UINT64_MAX / 10u; j--) {
+			m *= 10u;
+		}
+
+		while (j-- > 0) {
+			place *= 10;
+		}
+
+		return (float)m * place;
+	}
+
+	for (; j > 11 && m >= 1000000000u; j--) {
+		m /= 10u;
+	}
+
+	for (; j > 11; j--) {
+		place *= 10;
+	}
+
+	/* m x 2^s / 10^j: a quotient of 27+ bits, its last bit set when anything is left, so (float)
+	   rounds it as the exact value; x 2^-s is exact */
+	uint64_t p = 1;
+	float two = 1;
+
+	while (j-- > 0) {
+		p *= 10u;
+	}
+
+	for (; (m >> 63) == 0u; m <<= 1) {
+		two *= 0.5f;
+	}
+
+	return (float)(m / p | ((m % p != 0u) ? 1u : 0u)) * two / place;
+}
+
 float args_float(const char *text, char **end)
 {
 	const char *p = text;
 	bool minus = false;
 	bool digits = false;
-	float value = 0;
-	float place = 1;
+	uint64_t m = 0; /* the first 18 digits */
+	int k = 0;	/* the number: m x 10^k */
 
 	while (*p == ' ' || *p == '\t') {
 		p++;
@@ -100,13 +151,19 @@ float args_float(const char *text, char **end)
 	}
 
 	for (; *p >= '0' && *p <= '9'; p++, digits = true) {
-		value = value * 10 + (float)(*p - '0');
+		if (m < 100000000000000000u) {
+			m = m * 10u + (unsigned int)(*p - '0');
+		} else {
+			k++;
+		}
 	}
 
 	if (*p == '.') {
 		for (p++; *p >= '0' && *p <= '9'; p++, digits = true) {
-			value = value * 10 + (float)(*p - '0');
-			place *= 10;
+			if (m < 100000000000000000u) {
+				m = m * 10u + (unsigned int)(*p - '0');
+				k--;
+			}
 		}
 	}
 
@@ -130,14 +187,7 @@ float args_float(const char *text, char **end)
 				exponent = (exponent < 100) ? exponent * 10 + (*e - '0') : exponent;
 			}
 
-			for (; exponent > 0; exponent--) {
-				if (small) {
-					place *= 10;
-				} else {
-					value *= 10;
-				}
-			}
-
+			k += small ? -exponent : exponent;
 			p = e;
 		}
 	}
@@ -146,7 +196,7 @@ float args_float(const char *text, char **end)
 		*end = (char *)p;
 	}
 
-	value /= place;
+	float value = args_scale(m, k);
 
 	return minus ? -value : value;
 }

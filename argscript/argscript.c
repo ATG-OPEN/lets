@@ -382,13 +382,25 @@ static void as_var_text(as_var_t *v, const char *text)
 	v->text[ARGSCRIPT_TEXT_SIZE - 1] = '\0';
 }
 
-/* stores a number as text: a whole one exactly, a float with 7 significant digits */
+/* a float as text: the fewest digits (7, 8 or 9) that args_float() reads back as the same float,
+   so a value carried from line to line in a variable stays the float C would have. The last try
+   is 9 digits with an exponent: XC16's %g below 1 counts the zeros after the point as digits */
+static void as_ftoa(char *t, float f)
+{
+	int d = 7;
+
+	do {
+		snprintf(t, ARGSCRIPT_TEXT_SIZE, (d < 10) ? "%.*g" : "%.*e", (d < 10) ? d : 8, (double)f);
+	} while (args_float(t, NULL) != f && ++d <= 10);
+}
+
+/* stores a number as text: a whole one exactly, a float by as_ftoa() */
 static void as_var_num(as_var_t *v, const as_num_t *n)
 {
 	char b[12];
 
 	if (n->real) {
-		snprintf(v->text, ARGSCRIPT_TEXT_SIZE, "%.7g", (double)n->f);
+		as_ftoa(v->text, n->f);
 	} else {
 		as_var_text(v, as_itoa(b, n->i));
 	}
@@ -1567,7 +1579,7 @@ static int as_take(as_state_t *s)
 			float f;
 
 			memcpy(&f, &u, sizeof(f));
-			snprintf(v->text, ARGSCRIPT_TEXT_SIZE, "%.7g", (double)f);
+			as_ftoa(v->text, f);
 		} else if ((t & 1) != 0 && (u & sign) != 0u) {
 			as_var_text(v, as_dec(b, (~u & (sign * 2u - 1u)) + 1u, true));
 		} else {

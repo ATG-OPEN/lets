@@ -241,13 +241,22 @@ Other:
   (2026-12-02), not run on hardware. The DiRo caps (drn-boards `diro-pic24m/caps.c`) list RB14,
   RB15, RF4, RF5 as free: a board with /dev/spi1 calls `pin_claim()` for SCK/SDO/SDI.
 - `recv` on a stream node: a script killed while it waits leaves that node's handle open unless
-  `VFS_FD_TASK=1` (as a port). A float field from `set` math goes through 7-digit text between
-  steps: a value map can differ from C in the last unit (test against the C reference).
+  `VFS_FD_TASK=1` (as a port). A float from `set` math is kept as the fewest digits (7-9) that
+  `args_float()` reads back as the same float (2026-12-02; it was 7-digit text, and a value map was
+  one count off C at ~0.05 % of inputs). XC16's `%g` below 1 counts the zeros after the point as
+  digits, so the last try is `%.8e`. `args_float()` rounds once (as strtof) for up to 18 digits when
+  the scale is 10^-11..10^19 (a 64-bit division; XC16 links `__udivdi3`, already in the universal
+  firmware via pinio).
 - ArgScript (~14 KB linked) does not fit the PIC24FJ64GP202 floor build (about 5 KB left; its first
   version, 6.3 KB, did not fit either): owner decision open.
 
 ## History
 
+- 2026-12-02 (core-20261202, tester finding): ArgScript floats exact between lines (`as_ftoa()`:
+  7, 8 or 9 digits, then `%.8e`) and `args_float()` rounded once (u64 mantissa, 64-bit division);
+  the camera's zoom / beam scripts now give exp.c's positions for every float input (host check of
+  all floats 0.5..90; XC16 round trip checked in the MPLAB simulator). Tests: as_test float lines,
+  test_vfs args_float; the tester's test_core_attack in `make test`.
 - 2026-12-02 (branch core-20261202, owner decisions 5, 6, 8 for the universal firmware): ArgScript
   `send` / `recv` / `take` on any node + `sum8` / `xor8` / `msg` (drn-boards `frame` goes);
   `opt/pin` = gpa + drn-boards pinio (without the carrier guard), `port/pic24/pin.c`; SPI node

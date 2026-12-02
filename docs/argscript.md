@@ -154,8 +154,10 @@ echo result was $?
 
 **Numbers** are written in decimal (`42`, `-7`), hex (`0x1F`) or with a point or exponent
 (`2.5`, `1e3`). A number without a point is **whole**: math on two whole numbers is int32 math,
-exact to the last digit and printed without an exponent. Any other number is a float (32 bits,
-7 significant digits). A whole number above 2147483647 (a `u32` field, up to 4294967295) is kept
+exact to the last digit and printed without an exponent. Any other number is a float (32 bits). A float
+result is kept as the fewest digits (7, 8 or 9) that read back as the same float, so it is
+printed as C's `%.7g` when that is exact (`0.3`) and longer when it is not (`1 / 3.0` is
+`0.33333334`, `1.1 * 30.3` is `33.329998`). A whole number above 2147483647 (a `u32` field, up to 4294967295) is kept
 exactly as text, in `pack` and in comparisons (`if`, `case`, `in`), but counts as a float in math.
 
 ---
@@ -470,8 +472,11 @@ take id u16 @1
 **Value maps** (a device's units to its field) are `set` lines in float, step by step:
 `set z $deg * -980.562` then `set z $z + 67744.78` then `send ... u16:$z`. A float to a whole
 field is cut toward 0 (as a C cast) and then to the field's bits; clamp first (`if $z < 0`...).
-Each result is kept as text with 7 significant digits, so a long chain can differ from C in the
-last unit: write the steps so that matters little, or test them against the C reference.
+Each result keeps its float exactly from line to line (for values from 0.001 to about 1e19; a
+smaller or bigger one may differ from C in the last unit), so a chain of one-operation lines is
+C's float math in that order: the camera's zoom and beam maps give exp.c's positions for every
+float input. Write each constant so that it reads as C's float of it (up to 18 digits are read,
+rounded once).
 
 ---
 
