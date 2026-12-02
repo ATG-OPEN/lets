@@ -807,14 +807,27 @@ int tfs_rename(tfs_t *fs, const char *from, const char *to)
 		return 0;
 	}
 
+	/*
+	 * Replacing @to in one step: the renamed entry is written first, one generation newer, and
+	 * only then the old @to goes. A power loss between leaves two valid entries of that name,
+	 * and the mount keeps the newer (tfs_check), as after an O_TRUNC write.
+	 */
+	strncpy(t.name, to, TFS_NAME_SIZE - 1);
+	t.name[TFS_NAME_SIZE - 1] = '\0';
+
+	if (d >= 0) {
+		t.gen = (uint8_t)(o.gen + 1u);
+	}
+
+	if (tfs_entry_put(fs, (uint8_t)e, &t) < 0) {
+		return -1;
+	}
+
 	if (d >= 0) {
 		tfs_entry_drop(fs, (uint8_t)d, o.first);
 	}
 
-	strncpy(t.name, to, TFS_NAME_SIZE - 1);
-	t.name[TFS_NAME_SIZE - 1] = '\0';
-
-	return tfs_entry_put(fs, (uint8_t)e, &t);
+	return 0;
 }
 
 int tfs_entry(tfs_t *fs, const char *name)

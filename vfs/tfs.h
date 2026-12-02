@@ -157,7 +157,11 @@ int tfs_abort(tfs_file_t *f);
  */
 int tfs_remove(tfs_t *fs, const char *name);
 
-/** @brief Renames a file, replacing @p to if it exists. @return 0, or -1. */
+/**
+ * @brief Renames a file, replacing @p to if it exists, in one step: after a power loss @p to is
+ * the old file or the new one, never none (the renamed entry is written one generation newer
+ * before the old one is dropped). @return 0, or -1.
+ */
 int tfs_rename(tfs_t *fs, const char *from, const char *to);
 
 /** @brief The directory entry of a file, as tfs_file_t.entry. @return it, or -1 when none. */

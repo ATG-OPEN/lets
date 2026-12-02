@@ -230,7 +230,9 @@ data              blocks
 - **Power loss**: an `O_TRUNC` write goes to a new directory entry. The old file stays readable
   and is dropped only after the new one is committed at close. At mount, a half-written file is
   dropped, the newer of two copies wins, and lost blocks are freed. A config or a firmware image
-  is therefore either the old one or the new one, never a mix.
+  is therefore either the old one or the new one, never a mix. `rename()` (`mv`) over an existing
+  file is one step too: the renamed entry is written one generation newer, then the old one is
+  dropped (ft writes a temporary file and renames it over the target this way).
 - **EEPROM wear**: blocks are allocated round-robin, so rewrites spread over the chip. A directory
   entry is one 32-byte write that never crosses a page.
 - **CRC-32** (zlib / IEEE) is kept while a file is written from start to end in order, which is

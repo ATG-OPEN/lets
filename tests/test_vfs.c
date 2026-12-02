@@ -277,6 +277,46 @@ static void test_tfs(vfs_blk_t *blk, uint16_t bsize)
 	CHECK(tfs_mount(&again, blk) == 0 && check_file(&again, "keep", 777));
 }
 
+/* a device that loses every write after the first cut_left ones ("power is gone") */
+static int cut_left;
+static int (*cut_write_real)(vfs_blk_t *, uint32_t, const void *, unsigned int);
+
+static int cut_write(vfs_blk_t *blk, uint32_t addr, const void *buffer, unsigned int length)
+{
+	if (cut_left == 0)
+		return 0;
+	cut_left--;
+	return cut_write_real(blk, addr, buffer, length);
+}
+
+/* tfs_rename() over an existing file, cut after each write: the target is old or new, never gone */
+static void test_rename_power_loss(vfs_blk_t *blk)
+{
+	tfs_t fs;
+	tfs_info_t t;
+
+	for (int cut = 0; cut < 4; cut++) {
+		CHECK(tfs_format(blk, 64, 8) == 0 && tfs_mount(&fs, blk) == 0);
+		uint32_t empty = tfs_free(&fs);
+		CHECK(fill_file(&fs, "rc", 100, TFS_WRITE | TFS_CREATE) == 0);
+		CHECK(fill_file(&fs, "~tmp", 300, TFS_WRITE | TFS_CREATE) == 0);
+		cut_write_real = blk->write;
+		blk->write = cut_write;
+		cut_left = cut;
+		tfs_rename(&fs, "~tmp", "rc");
+		blk->write = cut_write_real;
+		CHECK(tfs_mount(&fs, blk) == 0);
+		CHECK(tfs_stat(&fs, "rc", &t) == 0 && (t.size == 100 || t.size == 300));
+		CHECK(check_file(&fs, "rc", t.size));
+		if (t.size == 100) {
+			CHECK(cut == 0 && check_file(&fs, "~tmp", 300));
+		} else {
+			CHECK(cut > 0 && tfs_stat(&fs, "~tmp", &t) == -1);
+			CHECK(tfs_free(&fs) == empty - 5 * 64);
+		}
+	}
+}
+
 /* power loss: nothing written after the last close counts, nothing leaks */
 static void test_power_loss(vfs_blk_t *blk)
 {
@@ -1377,6 +1417,7 @@ static void test_sst25(void)
 	printf("vfs: SST25VF erases for a 20 KB file replaced: %u\n", sf_chip.erases - before);
 	CHECK(sf_chip.erases - before <= 5 + 8);
 	test_power_loss(&sf.blk);
+	test_rename_power_loss(&sf.blk);
 	CHECK(sf_chip.misuse == 0);
 
 	/* partitions pass discard on; no chip: init fails */
