@@ -43,11 +43,19 @@ int shell_initialize(void);
  * @brief Makes the shell a command was typed into wait for the task @p t.
  *
  * For a command that leaves its work to a task, such as `top`: until @p t ends
- * the shell shows no prompt and reads no input (on a terminal Ctrl-C stops
- * @p t), so the task's output comes before the next prompt and the next
+ * the shell shows no prompt and runs no input (Ctrl-C stops @p t, on a terminal
+ * and on a link; a link's other bytes wait), so the task's output comes before the next prompt and the next
  * command. Outside a command typed into a shell (rc, argscript) it does nothing.
  */
 void shell_wait(task_t *t);
+
+/**
+ * @brief shell_wait(), and the key @p key stops @p t too (`top -d`: `q`). Ctrl-C (0x03) stops a
+ * waited task on a terminal and on a link (a payload with 0x03 in it, netsh); on a link the key
+ * counts alone on its line (`q`, `q\n`), and every other byte that comes while waiting is kept
+ * for the lines after the wait.
+ */
+void shell_wait_key(task_t *t, char key);
 
 /**
  * @brief The `passwd` command: passwd WORD, in the startup script, locks every shell

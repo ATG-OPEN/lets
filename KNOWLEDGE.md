@@ -67,7 +67,10 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   `vfs_register_app("/opt/name", execute)` (owner rule 2026-12-02: /bin holds only LETS's own
   commands - a bare name -; every program from outside LETS is /opt/NAME, still run by its plain
   name; /dev/null is LETS's, made by vfs_initialize(); `rc FILE` is LETS's `opt/rc.c`; test
-  tests/test_binopt.c), `vfs_blk_register()`; `vfs_peer_new()` - a driver
+  tests/test_binopt.c),
+  `top -d S [-n N]` full screen every S s (ESC[H/2J/K/J), also over netsh; the shell stops a waited
+  task on Ctrl-C on a link too (a 0x03 byte in the input; other bytes kept as later lines) and on a
+  key the command names (`shell_wait_key()`: top's `q`); tests/test_top.c, `vfs_blk_register()`; `vfs_peer_new()` - a driver
   signals a new peer on an input (the shell then asks its password again).
 - **C library from vfs:** `open`, `read`, `write`, `close`, `lseek`, `system`, `malloc`, `free`;
   the POSIX line (`lib/posix.h`, programs include no kernel/vfs header for these): `chdir`,

@@ -25,6 +25,14 @@
  * takes only so many packets, a line waits until there is room, so none is
  * lost. The shell waits for it before the next prompt (Ctrl-C stops it).
  * `top mem` prints the heap blocks instead (see alloc_info()).
+ *
+ * `top -d S [-n N]` (2026-12-02): full screen as Linux top, on a terminal and on a link such as
+ * netsh (its input is no terminal, so full screen is always asked for with -d or -n): the screen
+ * cleared once (ESC[H ESC[2J), then each round from home (ESC[H), every line ending ESC[K, the
+ * round ending ESC[J; the lines above plus "heap free, largest block, blocks". A round every S s
+ * (1..60, default 1), the task asleep in between; -n N rounds, then the end (tests, scripts).
+ * Ctrl-C (0x03; on a link a payload byte) or the key `q` (on a link alone on its line) stops it;
+ * the cursor is then below the last round. Bare `top` prints once, as before.
  */
 int top(void *args, int argc, char *argv[]);
 

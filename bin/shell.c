@@ -111,6 +111,7 @@ typedef struct {
 	uint8_t idle;	     /* polls with no input, on a link */
 	task_t *wait;	     /* a task a command left running: no prompt, no input until it ends */
 	int (*wait_entry)(void *arg, uint64_t system_time); /* its function: the slot may be reused */
+	char quit;	     /* a key that stops it too (shell_wait_key(): `q` of top -d), 0 none */
 #if SHELL_HISTORY > 0
 	char (*history)[SHELL_BUFFER_SIZE]; /* [0] is the newest; from the heap, on first use */
 	int recalled;			    /* 0: the line is new, k: history[k - 1] is shown */
@@ -157,13 +158,62 @@ void shell_write(const void *data, unsigned int length)
 	}
 }
 
-void shell_wait(task_t *t)
+void shell_wait_key(task_t *t, char key)
 {
 	/* not `shell`: outside a typed line it may be a shell that was stopped and freed */
 	if (t != NULL && shell_typed != NULL) {
 		shell_typed->wait = t;
 		shell_typed->wait_entry = t->entry;
+		shell_typed->quit = key;
 	}
+}
+
+void shell_wait(task_t *t)
+{
+	shell_wait_key(t, 0);
+}
+
+/* the waited task stopped (Ctrl-C, its quit key) */
+static void shell_wait_stop(void)
+{
+	task_stop_byname(shell->wait->info.name);
+	shell->wait = NULL;
+}
+
+/*
+ * A link while a command's task runs: what comes is read on, so a Ctrl-C (0x03 in a payload) stops
+ * the task. A quit key alone on its line (`q`, `q\n`) stops it too. Those bytes are dropped; every
+ * other byte stays in the line buffer, the lines that run after the wait.
+ */
+static void shell_link_keys(void)
+{
+	char *b = shell->buffer + shell->length;
+	int size = (shell->length < SHELL_BUFFER_SIZE - 1u)
+			   ? read(0, b, SHELL_BUFFER_SIZE - 1u - shell->length)
+			   : 0;
+	bool stop = false;
+	int k = 0;
+
+	for (int i = 0; i < size; i++) {
+		bool line_start = (shell->length + (unsigned)k == 0u) || b[k - 1] == '\n' || b[k - 1] == '\r';
+
+		if (b[i] == 0x03) {
+			stop = true;
+			continue;
+		}
+		if (shell->quit != 0 && b[i] == shell->quit && line_start &&
+		    (i + 1 == size || b[i + 1] == '\n' || b[i + 1] == '\r')) {
+			stop = true;
+			while (i + 1 < size && (b[i + 1] == '\n' || b[i + 1] == '\r'))
+				i++;
+			continue;
+		}
+		b[k++] = b[i];
+	}
+	if (size > 0)
+		shell->length += (unsigned)k;
+	if (stop)
+		shell_wait_stop();
 }
 
 #ifndef SHELL_NO_PASSWORD
@@ -825,12 +875,15 @@ static inline __attribute__((always_inline)) int shell_poll(void *args)
 			char keys[8];
 			int size = read(0, keys, sizeof(keys));
 
-			if (size > 0 && memchr(keys, 0x03, (size_t)size) != NULL) {
-				task_stop_byname(shell->wait->info.name);
-				shell->wait = NULL;
+			if (size > 0 && (memchr(keys, 0x03, (size_t)size) != NULL ||
+					 (shell->quit != 0 && memchr(keys, shell->quit, (size_t)size) != NULL))) {
+				shell_wait_stop();
 			}
+
+			return 10;
 		}
 #endif
+		shell_link_keys();
 		return 10;
 	}
 
