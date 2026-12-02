@@ -107,12 +107,24 @@ build/test_clkguard: tests/test_clkguard.c tests/pic24clk/xc.h port/pic24/clkgua
 build/test_clkguard_off: tests/test_clkguard.c tests/pic24clk/xc.h port/pic24/clkguard.c port/pic24/clkguard.h $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) $(CLKG) -DTEST_OFF tests/test_clkguard.c $(KERNEL) -lm -o $@
 
+# ft (opt/ft.c, lib/ft, lib/sha256) on the kernel and tfs: a tty over PC pipes and a fake DRN port;
+# the shell keeps the password's HMAC key (SHELL_PASSWORD_HMAC), and once without it
+FT      = opt/ft.c lib/ft.c lib/sha256.c lib/byte8.c lib/app.c
+build/ft_pipe.o: tests/ft_pipe.c | build
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/test_ft: tests/test_ft.c $(VFS) $(FT) lib/ft.h lib/sha256.h build/ft_pipe.o | build
+	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DSHELL_PASSWORD_HMAC=1 tests/test_ft.c $(VFS) $(FT) build/ft_pipe.o -o $@
+
+build/test_ft_nohmac: tests/test_ft.c $(VFS) $(FT) lib/ft.h lib/sha256.h build/ft_pipe.o | build
+	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DTEST_NO_HMAC tests/test_ft.c $(VFS) $(FT) build/ft_pipe.o -o $@
+
 LIBS    = $(wildcard lib/*.c) $(wildcard opt/*.c)
 
 libs: | build
 	for f in $(LIBS); do $(CC) $(CFLAGS) $(PRELUDE) -Werror -c $$f -o build/$$(basename $$f .c).o || exit 1; done
 
-test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off libs
+test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_ft build/test_ft_nohmac libs
 	./build/test_kernel
 	./build/test_storage
 	./build/test_sleep
@@ -126,6 +138,8 @@ test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build
 	./build/test_tty_dpx
 	./build/test_clkguard
 	./build/test_clkguard_off
+	./build/test_ft
+	./build/test_ft_nohmac
 	$(CC) $(CFLAGS) $(PRELUDE) -Werror -fsyntax-only -DTTY_PORTS=2 -DTTY_DPX_AUTO=0 -Itests/pic24 port/pic24/tty.c
 	for f in $(KERNEL); do $(CC) $(CFLAGS) $(NOFS) $(PRELUDE) -Werror -fsyntax-only -DVFS_PROC=0 -DVFS_POLL=0 -DBIN_DATE=0 -DBIN_TOP=0 -DBIN_FILES=0 $$f || exit 1; done
 	$(MAKE) -C lib/test
