@@ -210,8 +210,10 @@ Other:
 - Branch `fixes-2026-11-16` (9905b7a, EFR32 tty receive through LDMA while the flash is busy) is
   not tested on hardware and not merged.
 - ft: `/cfg/user` cannot be a directory of the flat `/cfg` tfs (no mount inside a mount): a board
-  needs a partition or device of its own for the free directory. No delay after a wrong LOGIN (the
-  shell waits 2 s): a client can try a password per CHALLENGE + LOGIN round trip (owner decision open).
+  needs a partition or device of its own mounted at the top (e.g. `/user`) and `ft -f /user`;
+  `ft` says at start when FREEDIR is not a directory. After a wrong LOGIN no CHALLENGE is answered
+  for 2 s, for any peer (as the shell's SHELL_PASSWORD_DELAY). A name over 15 characters is
+  refused at OPEN (4), so no temporary file is left (tester 2026-12-02).
 - `tfs` directly (not through the vfs): `tfs_remove`/`tfs_rename` of an open file still frees its blocks;
   a TFS_TRUNC writer's close drops the old file even if another handle reads it.
 - Watchdog: `wdt-all` (every task watched, hooks only in ports) tested on the EFR32 kits

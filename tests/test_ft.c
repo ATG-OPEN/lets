@@ -351,6 +351,8 @@ static void session(const char *node)
 
 	/* LOGIN with the shell's password; a wrong one first */
 	CHECK(login("123456") == FT_REFUSED);
+	CHECK(login("pw123") == -1); /* brute pacing: no CHALLENGE for 2 s after a wrong LOGIN */
+	fake_us += (uint64_t)FT_LOGIN_DELAY_MS * 1000u;
 	CHECK(login("pw123") == FT_OK);
 	CHECK(st("/boot/rc") == FT_OK && at32(3) == 9);
 
@@ -532,6 +534,9 @@ int main(void)
 	/* usage */
 	CHECK(system("ft") == -1 && system("ft -f /user") == -1 && system("ft -x a b") == -1);
 	CHECK(system("ft -f ../x ttyF") == -1);
+	/* a free directory that is not there (tfs is flat: no /cfg/user): said, and ft still runs
+	   (prints "ft: free directory /cfg/user is not a directory: every file needs LOGIN") */
+	CHECK(system("ft -f /cfg/user ttyF") == 0);
 
 	drn = 0;
 	session("ttyF");

@@ -528,6 +528,7 @@ static void attacks(const char *node)
 	       drn ? "drn" : "tty", s, left);
 	/* spec: 4 = bad path or too long; it should come at OPEN, before the data is sent */
 	CHECK(s == 0x200 + FT_BAD_PATH);
+	CHECK(left == 0);
 
 	/* the power goes at every block write of a put to /boot/rc: after the restart /boot/rc is the
 	   old file or the new one, never a mix, and the put then finishes (resume) */

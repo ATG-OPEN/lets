@@ -6,9 +6,9 @@
  *
  *   ft [-f FREEDIR] NODE
  *
- *   ft -f /cfg/user /dev/ttyS2     a tty: byte8 with CRC16, one message per packet, the peer is
+ *   ft -f /user /dev/ttyS2         a tty: byte8 with CRC16, one message per packet, the peer is
  *                                  the line
- *   ft -f /cfg/user /drnp/224      a DRN app port (N with its .N): one payload per message, the
+ *   ft -f /user /drnp/224          a DRN app port (N with its .N): one payload per message, the
  *                                  peer is the sender path read from .N, answers go AUTO to it
  *
  * NODE is a DRN app port when its companion .N exists, or when NODE is not a device (then .N is
@@ -230,6 +230,7 @@ static const ft_ops_t ftd_ops = {
 	.rename = ftd_rename,
 	.mac = ftd_mac,
 	.noise = ftd_noise,
+	.name_max = LETS_NAME_MAX - 1u,
 };
 
 /* ------------------------------- the task ------------------------------- */
@@ -337,6 +338,12 @@ int ft_main(int argc, char *argv[])
 	if (free_dir[0] != '\0' && ft_path(free_dir, (unsigned int)strlen(free_dir), s->free_dir) < 0) {
 		free(s);
 		return ftd_usage();
+	}
+
+	/* a free directory that is not there (tfs is flat: no /cfg/user inside /cfg) is said at once,
+	   not found out by a client's 2 (not found); ft still starts, with LOGIN only */
+	if (s->free_dir[0] != '\0' && !(stat(s->free_dir, &st) == 0 && S_ISDIR(st.st_mode))) {
+		printf("ft: free directory %s is not a directory: every file needs LOGIN\n", s->free_dir);
 	}
 
 	/* a DRN app port: .N there, or NODE not a device (then .N makes it one) */

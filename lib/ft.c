@@ -219,6 +219,15 @@ static int ft_identify(uint8_t *a)
 
 static int ft_challenge(ft_t *ft, uint32_t now, uint8_t *a)
 {
+	/* brute pacing: one guess per FT_LOGIN_DELAY_MS, for every peer (a guesser has many) */
+	if (ft->failed) {
+		if ((uint32_t)(now - ft->failed_at) < FT_LOGIN_DELAY_MS) {
+			return ft_status(a, FT_REFUSED);
+		}
+
+		ft->failed = 0;
+	}
+
 	/* SHA-256 of a counter, the clock, the peer and the glue's noise (chip id, timer bits) */
 	uint8_t b[8 + 16];
 	uint8_t d[SHA256_SIZE];
@@ -267,6 +276,11 @@ static int ft_login(ft_t *ft, uint32_t now, const uint8_t *mac, uint8_t *a)
 	}
 
 	memset(want, 0, sizeof(want));
+
+	if (!ft->logged) {
+		ft->failed = 1;
+		ft->failed_at = now;
+	}
 
 	return ft_status(a, ft->logged ? FT_OK : FT_REFUSED);
 }
@@ -381,6 +395,11 @@ static int ft_open(ft_t *ft, const char *path, uint32_t size, uint32_t crc, uint
 	}
 
 	if (strcmp(path, "/") == 0 || ft_temp_path(path, size, crc, temp) < 0) {
+		return ft_status(a, FT_BAD_PATH);
+	}
+
+	/* a name the file system cannot keep: refused now, not at CLOSE after all the data */
+	if (ft->ops->name_max != 0 && strlen(strrchr(path, '/') + 1) > ft->ops->name_max) {
 		return ft_status(a, FT_BAD_PATH);
 	}
 

@@ -208,7 +208,7 @@ static void m_noise(void *ctx, uint8_t *buf, unsigned int n)
 	buf[0] = (uint8_t)noise_n; /* poor noise: the counter must still make every nonce new */
 }
 
-static const ft_ops_t ops = {m_stat, m_entry, m_read, m_write, m_remove, m_rename, m_mac, m_noise};
+static const ft_ops_t ops = {m_stat, m_entry, m_read, m_write, m_remove, m_rename, m_mac, m_noise, 15};
 
 /* ------------------------------ requests ------------------------------ */
 
@@ -468,6 +468,7 @@ static void test_login(void)
 	/* a wrong password, then the right one */
 	CHECK(login("wrong") == FT_REFUSED);
 	CHECK(stat_("/boot/rc") == FT_REFUSED);
+	now += FT_LOGIN_DELAY_MS; /* brute pacing: see test_pacing() */
 	CHECK(login("secret") == FT_OK);
 	CHECK(stat_("/boot/rc") == FT_OK && a[2] == FT_KIND_FILE && at32(3) == 16);
 
@@ -812,6 +813,14 @@ static void test_write(void)
 	CHECK(open_("/cfg/none/x", 1, 0) == FT_NOT_FOUND);
 	CHECK(open_("/", 1, 0) == FT_BAD_PATH);
 	CHECK(open_("/cfg/user/012345678901234567890123456789012345678901234/x", 1, 0) == FT_BAD_PATH);
+	/* a name longer than ops.name_max (15): 4 at OPEN, no temporary file; 15 is fine */
+	CHECK(open_("/cfg/user/a-very-long-file", 1, 0) == FT_BAD_PATH);
+	for (int i = 0; i < FILES; i++) {
+		CHECK(!(files[i].kind && strstr(files[i].path, "/~") != NULL));
+	}
+	CHECK(open_("/cfg/user/0123456789abcde", 3, ft_crc32(0, "abc", 3)) == FT_OK);
+	h = a[2];
+	CHECK(write_(h, 0, "abc", 3) == FT_OK && close_(h) == FT_OK && find("/cfg/user/0123456789abcde"));
 
 	/* LOGOUT, a new peer and idle end the open write; the temp stays for a resume */
 	CHECK(open_("/cfg/user/l", 1000, crc) == FT_OK);

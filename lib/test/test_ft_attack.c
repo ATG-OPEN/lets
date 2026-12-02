@@ -223,7 +223,7 @@ static void o_noise(void *c, uint8_t *b, unsigned int n)
 	(void)noise_ctr;
 }
 
-static const ft_ops_t ops = {o_stat, o_entry, o_read, o_write, o_remove, o_rename, o_mac, o_noise};
+static const ft_ops_t ops = {o_stat, o_entry, o_read, o_write, o_remove, o_rename, o_mac, o_noise, 0};
 
 /* ------------------------------ a client ------------------------------ */
 
@@ -580,11 +580,13 @@ static void t_login(void)
 	CHECK(stat_("/boot/rc") == FT_REFUSED);
 	CHECK(login_mac(old) == FT_REFUSED);	       /* nonce used */
 	CHECK(challenge() == 0 && login_mac(old) == FT_REFUSED); /* another nonce */
+	now += FT_LOGIN_DELAY_MS; /* that was a wrong MAC: paced */
 	CHECK(stat_("/boot/rc") == FT_REFUSED);
 
 	/* a wrong LOGIN while logged in ends the login */
 	CHECK(login(pw) == FT_OK);
 	CHECK(login("nope") == FT_REFUSED && stat_("/boot/rc") == FT_REFUSED);
+	now += FT_LOGIN_DELAY_MS;
 
 	/* the nonce is good 30 s */
 	CHECK(challenge() == 0);
@@ -645,7 +647,7 @@ static void t_login(void)
 	now += FT_IDLE_MS + 1;
 	CHECK(stat_("/boot/rc") == FT_REFUSED);
 
-	/* brute pacing: how many wrong LOGINs are answered in one second of server time */
+	/* brute pacing: one guess per FT_LOGIN_DELAY_MS, whatever peer asks */
 	fresh();
 	int answered = 0;
 
@@ -657,10 +659,27 @@ static void t_login(void)
 			answered++;
 		}
 	}
-	CHECK(login(pw) == FT_OK); /* right after 1000 wrong ones, at the same ms */
-	printf("  INFO: %d wrong LOGINs answered within the same millisecond; the next right one "
-	       "is accepted (no pacing, the shell waits 2 s)\n",
-	       answered);
+	CHECK(answered == 1);
+	CHECK(challenge() == FT_REFUSED && an == 2); /* no nonce while paced */
+	who = "9.9.9";				      /* another peer too */
+	CHECK(challenge() == FT_REFUSED);
+	now += FT_LOGIN_DELAY_MS - 1;
+	CHECK(challenge() == FT_REFUSED);
+	now += 1;
+	CHECK(login(pw) == FT_OK);
+	/* 3 wrong ones in 3 delays, then the right one */
+	answered = 0;
+	for (int i = 0; i < 3; i++) {
+		now += FT_LOGIN_DELAY_MS;
+		answered += login("guess") == FT_REFUSED;
+	}
+	now += FT_LOGIN_DELAY_MS;
+	CHECK(answered == 3 && login(pw) == FT_OK);
+	/* a LOGIN on no or an old nonce is not a guess: not paced */
+	memset(mac, 0, 32);
+	CHECK(login_mac(mac) == FT_REFUSED && challenge() == 0);
+	printf("  INFO: brute pacing: of 1000 wrong LOGINs in one millisecond 1 was checked, the "
+	       "rest got no nonce (one guess per %u ms)\n", FT_LOGIN_DELAY_MS);
 }
 
 static void t_writes(void)

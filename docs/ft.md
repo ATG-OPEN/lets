@@ -14,9 +14,12 @@ page is how LETS runs it.
 ## Running it
 
 ```
-ft -f /cfg/user /dev/ttyS2     # a tty: byte8 with CRC16 (lib/byte8), one message per packet
-ft -f /cfg/user /drnp/224      # a DRN app port: one payload per message, answers AUTO to the sender
+ft -f /user /dev/ttyS2     # a tty: byte8 with CRC16 (lib/byte8), one message per packet
+ft -f /user /drnp/224      # a DRN app port: one payload per message, answers AUTO to the sender
 ```
+
+The spec's line is `ft -f /cfg/user /drnp/224`; on a LETS board the free directory must be a mount
+of its own (see "The free directory on a board"), here `/user`.
 
 - **NODE** is a DRN app port when its companion `.N` exists (`/drnp/.224`), or when NODE is not a
   device (then `ft` makes `.N`, as netsh does, and N becomes an app port). A device is a tty.
@@ -25,7 +28,9 @@ ft -f /cfg/user /drnp/224      # a DRN app port: one payload per message, answer
   that returns 0 (the way is full) drops the answer; the client asks again. `ft` never loops on it.
 - **-f FREEDIR**: files under it are read, written and deleted without a password. Everything
   else, also LIST, READ and STAT (owner decision F2), needs LOGIN. Without -f everything needs it.
-  The free directory itself can be listed but not deleted.
+  The free directory itself can be listed but not deleted. When FREEDIR is not a directory, `ft`
+  says so when it starts (`ft: free directory /cfg/user is not a directory: every file needs
+  LOGIN`) and runs with LOGIN only.
 - One task, named `ft`, answers up to `FT_BATCH` (4) messages per call and sleeps in `poll()`.
 
 ## Password
@@ -48,6 +53,14 @@ nonce is good for one LOGIN (right or wrong) and for 30 s; a new CHALLENGE repla
 A login and an open write end with LOGOUT, a request from another peer, or 10 minutes without a
 request. A wrong LOGIN also logs out.
 
+**Brute pacing.** After a wrong LOGIN (a MAC checked against a fresh nonce and found wrong), every
+CHALLENGE answers 1 (refused, no nonce) for `FT_LOGIN_DELAY_MS` (2 s), whoever asks: one password
+guess per 2 s, as the shell's `SHELL_PASSWORD_DELAY` on the same password. It is for all peers
+together, because a guesser can send from many DRN paths. A LOGIN without a fresh nonce is not a
+guess and is not paced. The price: a guesser can keep the right user waiting, as any other peer
+can already end a login (spec 2). A client that gets 1 to CHALLENGE waits about 2 s and asks again
+(dcp does).
+
 ## Writing a file
 
 OPEN gives the path, size and CRC-32. The file is written to `DIR/~XXXXXXXX.ft` next to the target
@@ -63,13 +76,23 @@ the name and the mount keeps the newer, as after an `O_TRUNC` write. So `/boot/r
 or the new one, never half and never gone.
 
 A temporary file and its target must be in one file system: the temporary name is 12 characters,
-so on tfs (15-character names) every name works.
+so on tfs (15-character names) every name works. A target name longer than the file system keeps
+(`ft_ops_t.name_max`; `opt/ft.c`: `LETS_NAME_MAX - 1` = 15) is refused at OPEN with 4 (bad path or
+too long), before any data is sent, so no temporary file is left behind.
 
 ## The free directory on a board
 
-tfs is flat and a mount point cannot be inside another mount, so `/cfg/user` cannot be a directory
-of the `/cfg` tfs. It must be a file system of its own: a partition (`vfs/dev/part.c`) or another
-device mounted at `/cfg/user`, or the free directory is a mount elsewhere (`-f /user`).
+tfs is flat and LETS cannot mount inside another mount, so `/cfg/user` cannot exist when `/cfg`
+is a tfs: with the spec's `-f /cfg/user` every free-directory request answers 2 (not found) and only
+LOGIN reaches files. A board gives the free directory a file system of its own, mounted at the top
+(a partition of a flash, `vfs/dev/part.c`, or another device), and names it with -f:
+
+```c
+vfs_mount("flash2", "/user", true);    /* board main.c, a third flash area */
+```
+```
+ft -f /user /drnp/224                  # rc
+```
 
 ## In a project
 
@@ -87,13 +110,13 @@ Sizes, XC16 v2.10 -O1, PIC24FJ1024GA606 and PIC24FJ64GP202 (the same code):
 
 | | program memory | RAM |
 |---|---|---|
-| `lib/ft.c` | 2884 PC units = 4.3 KB (+ 44 B const) | none static |
+| `lib/ft.c` | 2964 PC units = 4.3 KB (+ 44 B const) | none static |
 | `lib/sha256.c` | 1236 PC units = 1.9 KB (+ 288 B const table) | none static |
-| `opt/ft.c` | 1228 PC units = 1.8 KB (+ 118 B const) | heap while it runs: about 640 B on a DRN port, + 270 B byte8 state on a tty |
+| `opt/ft.c` | 1272 PC units = 1.9 KB (+ 186 B const) | heap while it runs: about 650 B on a DRN port, + 270 B byte8 state on a tty |
 | shell, `SHELL_PASSWORD_HMAC=1` | + 54 PC units (81 B) | + 64 B static |
 | `lib/byte8.c` (most boards have it already) | 624 PC units = 0.9 KB | |
 
-About 8.9 KB of flash in all: fine on a GA606 (1 MB); it does **not** fit the PIC24FJ64GP202 floor
+About 9.5 KB of flash in all: fine on a GA606 (1 MB); it does **not** fit the PIC24FJ64GP202 floor
 build (about 5 KB left). Stack: about 400 B at the deepest (LOGIN: HMAC; OPEN: two paths).
 
 ## Tests
@@ -105,10 +128,19 @@ build (about 5 KB left). Stack: about 400 B at the deepest (LOGIN: HMAC; OPEN: t
   another peer, 10 min idle, clock wrap, no password, the free directory and F2, STAT, LIST paging
   and long names, READ, OPEN / WRITE / repeated WRITE / bad offset / CLOSE good and bad CRC, resume
   after a reset, a left temporary file too big, rename failing, no space, busy second OPEN, DELETE,
-  handles, 160-byte answers under random requests.
+  handles, a name longer than `name_max` refused at OPEN, 160-byte answers under random requests.
+- `lib/test/test_ft_attack.c` (the independent tester): traversal, the free directory's edges, F2,
+  LOGIN replay / expired / other peer, brute pacing (1000 wrong LOGINs in one ms: 1 checked; then
+  one guess per 2 s for every peer), reordered and oversized WRITEs, handles, CRC, no space, two
+  peers, LIST paging, 300k random requests.
 - `tests/test_ft.c`: the program on the kernel with tfs RAM disks, over a tty made of two PC pipes
   (byte8 CRC16; a damaged packet is not answered) and over a fake DRN port (answers go to the
   sender; another sender ends the login; a full way drops the answer once, no loop): LOGIN with the
   shell's `passwd`, `/boot/rc` replaced, READ, LIST, a resume after the program and the file system
-  are started again, a bad CRC, DELETE, LOGOUT. `build/test_ft_nohmac`: the shell without
+  are started again, a bad CRC, DELETE, LOGOUT, no CHALLENGE for 2 s after a wrong LOGIN, a
+  missing free directory said at start. `build/test_ft_nohmac`: the shell without
   `SHELL_PASSWORD_HMAC`.
+- `tests/test_ft_attack.c` (the independent tester): the program on tfs: a 70 KB put with byte8
+  garbage, empty files, overwrite, a 27-character name refused at OPEN (0x204, no temporary file),
+  /boot without LOGIN, the power cut at every block write of a put to `/boot/rc`, a full DRN way,
+  `kill ft`.

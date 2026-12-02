@@ -31,7 +31,8 @@
  * @endcode
  *
  * Server state: one login (its peer, ended by LOGOUT, a request from another peer or
- * FT_IDLE_MS without a request), one nonce (single use, FT_NONCE_MS), one open write.
+ * FT_IDLE_MS without a request), one nonce (single use, FT_NONCE_MS), one open write, and the
+ * time of the last wrong LOGIN (no CHALLENGE for FT_LOGIN_DELAY_MS after it).
  */
 
 #ifndef FT_H
@@ -48,6 +49,11 @@
 #define FT_DATA_MAX   154u    /**< Most data bytes of a READ answer or a WRITE request. */
 #define FT_IDLE_MS    600000u /**< A login or an open write ends after this without a request. */
 #define FT_NONCE_MS   30000u  /**< A nonce is good this long, and for one LOGIN. */
+/**
+ * After a wrong LOGIN, every CHALLENGE answers 1 (refused, no nonce) this long, whoever asks:
+ * one password guess per 2 s, as the shell's SHELL_PASSWORD_DELAY (the same password).
+ */
+#define FT_LOGIN_DELAY_MS 2000u
 
 /** Request types (answers: | 0x80; 0xFF: the request could not be parsed). */
 enum ft_type {
@@ -114,6 +120,12 @@ typedef struct {
 	int (*mac)(void *ctx, const uint8_t *msg, unsigned int n, uint8_t *mac);
 	/** Fills @p buf with @p n bytes that differ every call (the chip's id, timer bits...). */
 	void (*noise)(void *ctx, uint8_t *buf, unsigned int n);
+	/**
+	 * The longest file name (the last part of a path, without its 0) the file system keeps;
+	 * 0: no limit but FT_PATH_MAX. OPEN answers 4 for a longer name, before any data is sent
+	 * (LETS: LETS_NAME_MAX - 1 = 15).
+	 */
+	unsigned int name_max;
 } ft_ops_t;
 
 /** The server's state: zeroed by ft_init(), then only ft_request() changes it. */
@@ -128,6 +140,8 @@ typedef struct {
 	uint8_t nonce[FT_NONCE_SIZE]; /**< The nonce LOGIN must answer. */
 	uint8_t nonce_ok;	 /**< 1 while the nonce is unused. */
 	uint8_t logged;		 /**< 1 after a good LOGIN. */
+	uint8_t failed;		 /**< 1 after a wrong LOGIN, until FT_LOGIN_DELAY_MS passed. */
+	uint32_t failed_at;	 /**< When the wrong LOGIN came. */
 	uint8_t handle;		 /**< The open write's handle, 0 none. */
 	uint8_t handles;	 /**< The last handle given. */
 	uint32_t size;		 /**< The open write: the target's size... */
