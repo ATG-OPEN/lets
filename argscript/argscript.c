@@ -14,7 +14,8 @@
  * at a time (`as`): only its path is kept, and each line is read from the file when it runs. Each
  * kind has its own reader, so a build that never calls argscript_start() does not link the first.
  * Variables take heap only once they exist: one block, grown by one entry per new variable. A
- * message port (recv / take / pack / send) takes one buffer while the script holds it.
+ * message port (recv / take / pack / send) takes one buffer while the script holds it; recv on
+ * any other node (a tty, /dev/spi1) reads it as a stream into the same buffer.
  *
  * Each line goes through these steps:
  *   as_fetch()   copies the line to as_raw, without indentation and comment
@@ -108,8 +109,10 @@ struct as_state {
 	uint16_t pos;	  /* next line */
 	uint16_t line;	  /* current line, for while, jumps and errors */
 	int8_t port;	  /* the held port's handle, -1: none */
+	int8_t dev;	  /* recv from a stream node (not a port): its handle while it waits, -1: none */
 	uint8_t len;	  /* bytes in msg */
 	uint8_t cur;	  /* take's cursor in msg */
+	uint8_t keep;	  /* an answer under way: the message's bytes kept at the buffer's end */
 	uint8_t flags;	  /* AS_F_* */
 	uint8_t depth;	  /* open blocks */
 	uint8_t vars;	  /* entries in var */
@@ -1306,13 +1309,17 @@ static int as_io(as_state_t *s, int k)
 
 /* the field types of take and pack; 0..6 are numbers of 1 << (i / 2) bytes (f32: 4), odd ones
    signed */
-static const char as_types[][5] = {"u8", "i8", "u16", "i16", "u32", "i32", "f32", "str8", "word", "text"};
+static const char as_types[][5] = {"u8",   "i8",   "u16",  "i16",  "u32", "i32",
+				   "f32",  "str8", "word", "text", "sum8", "xor8", "msg"};
 
 enum {
 	AS_T_F32 = 6,
 	AS_T_STR8,
 	AS_T_WORD,
 	AS_T_TEXT,
+	AS_T_SUM8, /* pack only: the sum of the bytes so far (from :N), modulo 256 */
+	AS_T_XOR8, /* pack only: their XOR */
+	AS_T_MSG,  /* pack only: the message received (from its byte :N), while the answer leaves it */
 	AS_T_COUNT
 };
 
@@ -1333,8 +1340,13 @@ static unsigned int as_type_size(int t)
 	return (t == AS_T_F32) ? 4u : (1u << (t / 2));
 }
 
-/* the script's port is the one at `node`: claimed now, its buffer taken (the path kept after it) */
-static int as_claim(as_state_t *s, const char *node)
+/*
+ * recv's node, at the first try of a recv: a message port (its companion .N exists: a '.' before
+ * the last element of the path) is claimed and held by the script, its buffer taken (the path kept
+ * after it); any other node is a stream, open while this recv waits (s->dev), read into the buffer
+ * (the held port's, or one of its own). 1: the node does not open ($? -1).
+ */
+static int as_attach(as_state_t *s, const char *node)
 {
 	size_t n = strlen(node);
 	char *m = task_alloc(AS_MSG_MAX + n + 1u);
@@ -1343,7 +1355,6 @@ static int as_claim(as_state_t *s, const char *node)
 		return as_error(s, "out of memory");
 	}
 
-	/* a message port has its companion .N: a '.' before the last element of the path */
 	const char *b = strrchr(node, '/');
 	size_t at = (b == NULL) ? 0u : (size_t)(b - node) + 1u;
 
@@ -1352,24 +1363,43 @@ static int as_claim(as_state_t *s, const char *node)
 	strcpy(m + at + 1u, node + at);
 
 	int fd = open(m, O_RDONLY, 0);
-	const char *why = "not a port";
+	bool port = (fd >= 0);
 
-	if (fd >= 0) {
+	if (port) {
 		close(fd);
-		fd = open(node, O_RDWR, 0); /* one owner: N opens once */
-		why = "port busy";
+
+		if (s->port >= 0) {
+			free(m);
+			return as_error(s, "one port only");
+		}
+	}
+
+	fd = open(node, O_RDWR, 0); /* a port: one owner, N opens once */
+
+	if (port && fd < 0) {
+		free(m);
+		return as_error(s, "port busy");
+	}
+
+	if (s->port >= 0) {
+		free(m); /* a stream read into the held port's buffer */
+	} else {
+		free(s->msg); /* a client's message under way */
+		strcpy(m + AS_MSG_MAX, port ? node : "");
+		s->msg = m;
+		s->len = 0;
 	}
 
 	if (fd < 0) {
-		free(m);
-		return as_error(s, why);
+		s->result = -1;
+		return 1;
 	}
 
-	free(s->msg); /* a client's message under way */
-	strcpy(m + AS_MSG_MAX, node);
-	s->msg = m;
-	s->port = (int8_t)fd;
-	s->len = 0;
+	if (port) {
+		s->port = (int8_t)fd;
+	} else {
+		s->dev = (int8_t)fd;
+	}
 
 	return 0;
 }
@@ -1380,19 +1410,28 @@ static void as_port_close(as_state_t *s)
 		close(s->port);
 		s->port = -1;
 	}
+
+	if (s->dev >= 0) {
+		close(s->dev);
+		s->dev = -1;
+	}
 }
 
-/* recv NODE [MS]: the next message; $? its length, -1 after MS ms */
+/*
+ * recv NODE [MS [N]]: from a message port the next message; from any other node (a stream: a tty,
+ * /dev/spi1) bytes: N of them (1..160; without N: the first that come), or fewer when MS ms are
+ * over. $? the length, -1 when nothing came in MS ms.
+ */
 static int as_recv(as_state_t *s)
 {
 	const char *node = as_word(1);
 
-	if (s->port < 0) {
-		if (as_claim(s, node) < 0) {
-			return -1;
+	if ((s->flags & AS_F_RECV) == 0u && s->dev < 0 && (s->port < 0 || strcmp(node, s->msg + AS_MSG_MAX) != 0)) {
+		int r = as_attach(s, node);
+
+		if (r != 0) {
+			return (r < 0) ? -1 : 0;
 		}
-	} else if (strcmp(node, s->msg + AS_MSG_MAX) != 0) {
-		return as_error(s, "one port only");
 	}
 
 	/* in ms: 32 bits of us would last only 71 min, an MS can be longer */
@@ -1401,43 +1440,66 @@ static int as_recv(as_state_t *s)
 	if ((s->flags & AS_F_RECV) == 0u) {
 		s->flags |= AS_F_RECV;
 		s->since = now;
+		s->len = 0;
 	}
 
 	s->flags &= (uint8_t)~AS_F_ANSWER;
 	s->cur = 0;
 
-	int n = read(s->port, s->msg, AS_MSG_MAX);
+	as_num_t x;
+	int fd = (s->dev >= 0) ? s->dev : s->port;
+	int n;
+	bool done;
 
-	s->len = (n > 0) ? (uint8_t)n : 0u;
+	if (s->dev < 0) {
+		n = read(fd, s->msg, AS_MSG_MAX);
+		s->len = (n > 0) ? (uint8_t)n : 0u;
+		done = (n != 0);
+	} else {
+		/* without N: the first bytes that come (one read) */
+		unsigned int want = (as_n > 3u && as_num(as_word(3), &x) && x.i > 0 && x.i < (int32_t)AS_MSG_MAX) ?
+					    (unsigned int)x.i :
+					    AS_MSG_MAX;
 
-	if (n == 0) {
-		as_num_t x;
+		n = read(fd, s->msg + s->len, want - s->len);
+		s->len = (uint8_t)(s->len + ((n > 0) ? n : 0));
+		done = (n < 0 || s->len >= want || (as_n < 4u && s->len > 0u));
+	}
+
+	if (!done) {
 		uint32_t most = (as_num(as_word(2), &x) && x.i >= 0) ? (uint32_t)x.i : UINT32_MAX;
 		uint32_t gone = now - s->since;
 
-		/* nothing yet: this line again, when poll() wakes the task or the time is up (at least MS
+		/* not yet: this line again, when poll() wakes the task or the time is up (at least MS
 		   ms: part of the ms it began in was gone already) */
 		if (most != 0u && gone <= most) {
 			uint32_t left = (most - gone < AS_WAIT_MAX) ? most - gone + 1u : AS_WAIT_MAX;
 
 			s->pos = s->line;
 #if VFS_POLL
-			struct pollfd p = {s->port, POLLIN, 0};
+			struct pollfd p = {fd, POLLIN, 0};
 
+			/* ready but nothing read: a node without poll (always ready) waits a ms */
 			if (poll(&p, 1, (int)left) == 0) {
 				s->wait = left;
+			} else if (s->dev >= 0) {
+				s->wait = 1;
 			}
 #else
 			s->wait = (left < 10u) ? left : 10u;
 #endif
 			return 0;
 		}
+	}
 
-		n = -1;
+	if (s->dev >= 0) {
+		close(s->dev);
+		s->dev = -1;
+		n = s->len;
 	}
 
 	s->flags &= (uint8_t)~AS_F_RECV;
-	s->result = n;
+	s->result = (n > 0) ? n : -1;
 
 	return 0;
 }
@@ -1465,7 +1527,7 @@ static int as_take(as_state_t *s)
 		return as_error(s, "bad variable");
 	}
 
-	if (t < 0 || (as_n > 3u && (as_word(3)[0] != '@' || !as_num(as_word(3) + 1, &at) || at.real || at.i < 0))) {
+	if (t < 0 || t >= AS_T_SUM8 || (as_n > 3u && (as_word(3)[0] != '@' || !as_num(as_word(3) + 1, &at) || at.real || at.i < 0))) {
 		return as_error(s, "bad argument");
 	}
 
@@ -1575,24 +1637,61 @@ static int as_pack(as_state_t *s, unsigned int i)
 	}
 
 	if ((s->flags & AS_F_ANSWER) == 0u) {
+		/* the message moves to the buffer's end: the item msg copies it until the answer grows
+		   over it */
 		s->flags |= AS_F_ANSWER;
+		memmove(s->msg + AS_MSG_MAX - s->len, s->msg, s->len);
+		s->keep = s->len;
 		s->len = 0;
 	}
 
 	for (; i < as_n; i++) {
 		const char *w = as_word(i);
 		const char *c = strchr(w, ':');
-		int t = (c == NULL) ? -1 : as_type(w, (size_t)(c - w));
-		const char *val = (t < 0) ? w : c + 1;
+		int t = as_type(w, (c == NULL) ? strlen(w) : (size_t)(c - w));
 		uint8_t *p = (uint8_t *)s->msg + s->len;
 		unsigned int n;
 		as_num_t x;
 
-		if (t > AS_T_STR8) {
+		t = (c == NULL && t < AS_T_SUM8) ? -1 : t; /* a bare word: a number, one byte */
+
+		const char *val = (t < 0) ? w : (c != NULL) ? c + 1 : "0";
+
+		if (t > AS_T_STR8 && t < AS_T_SUM8) {
 			return as_error(s, "bad argument");
 		}
 
-		if (t == AS_T_STR8) {
+		if (t >= AS_T_SUM8 && (!as_num(val, &x) || x.real || x.i < 0)) {
+			return as_error(s, "bad argument");
+		}
+
+		if (t == AS_T_MSG) {
+			n = (x.i < s->keep) ? (unsigned int)(s->keep - x.i) : 0u;
+
+			if (s->keep == 0u) {
+				return as_error(s, "message gone");
+			}
+
+			if (s->len + n > AS_MSG_MAX) {
+				return as_error(s, "message too long");
+			}
+
+			memmove(p, s->msg + AS_MSG_MAX - s->keep + x.i, n);
+		} else if (t >= AS_T_SUM8) {
+			/* a check byte of the bytes from index :N (0) to here */
+			if (s->len + 1u > AS_MSG_MAX) {
+				return as_error(s, "message too long");
+			}
+
+			uint8_t sum = 0;
+
+			for (int32_t k = x.i; k < (int32_t)s->len; k++) {
+				sum = (t == AS_T_SUM8) ? (uint8_t)(sum + (uint8_t)s->msg[k]) : (uint8_t)(sum ^ (uint8_t)s->msg[k]);
+			}
+
+			*p = sum;
+			n = 1;
+		} else if (t == AS_T_STR8) {
 			n = (unsigned int)strlen(val);
 
 			if (s->len + 1u + n > AS_MSG_MAX) {
@@ -1625,6 +1724,8 @@ static int as_pack(as_state_t *s, unsigned int i)
 			}
 		}
 
+		/* the answer over the kept message: gone */
+		s->keep = (s->len + n > AS_MSG_MAX - s->keep) ? 0u : s->keep;
 		s->len = (uint8_t)(s->len + n);
 	}
 
@@ -1648,6 +1749,7 @@ static int as_send(as_state_t *s)
 	}
 
 	s->len = 0;
+	s->keep = 0;
 
 	/* no port held: the buffer goes until the next pack */
 	if (s->port < 0) {
@@ -1692,6 +1794,7 @@ static int as_run(as_state_t *s)
 	c->wait = 0;
 	c->msg = NULL;
 	c->port = -1;
+	c->dev = -1;
 	c->len = 0;
 	c->flags = 0;
 	c->var = (vars > 0u) ? (as_var_t *)((char *)c + size) : NULL;
@@ -1975,6 +2078,7 @@ static int as_new(const char *name, as_reader_t read, const char *src, const cha
 	s->read = read;
 	s->src = src;
 	s->port = -1;
+	s->dev = -1;
 	s->args = (uint8_t)argc;
 
 	char *p = s->path;

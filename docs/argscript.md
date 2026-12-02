@@ -43,7 +43,7 @@ board use the nodes it registers (`ls /dev`).
 8. [Loops: `while`, `repeat`, `break`, `goto`](#loops-while-repeat-break-goto)
 9. [`wait`](#wait)
 10. [Node I/O: `read`, `write`, `get`, `put`](#node-io-read-write-get-put)
-11. [Message ports: `recv`, `take`, `pack`, `send`](#message-ports-recv-take-pack-send)
+11. [Message ports: `recv`, `take`, `pack`, `send`](#message-ports-recv-take-pack-send) (and [any node: a tty, SPI](#any-node-a-tty-spi))
 12. [Shell commands and `$?`](#shell-commands-and-)
 13. [Tasks: `run`, `exit`, `kill`](#tasks-run-exit-kill)
 14. [How a script runs](#how-a-script-runs)
@@ -317,7 +317,7 @@ on.
 | `get VAR NODE` | one binary `float` into VAR as text (VAR unchanged when the read fails) | bytes read (4) |
 | `put NODE VALUE` | VALUE as one binary `float` (not a number: `not a number`) | bytes written |
 
-Use `get` / `put` for nodes that exchange floats, such as [GPA](../opt/gpa.h) points, and
+Use `get` / `put` for nodes that exchange floats, such as [pin](../opt/pin.h) nodes, and
 `read` / `write` for text: files, UARTs, displays.
 
 ---
@@ -334,6 +334,7 @@ big-endian.
 |---|---|
 | `recv PORT [MS]` | The first time, claims the port: opens it (one owner at a time) and keeps it open while the script runs; it is closed when the script ends (its last line, `exit`, an error). Then waits for the next message: the task sleeps, and the router's `poll()` wakes it. The take cursor goes back to 0. `$?` = the message's length, or -1 after (at least) MS ms with none; MS up to 4294967295. |
 | `take VAR TYPE [@N]` | The next field of the message, at the cursor; the cursor moves past it. `@N` puts the cursor at byte N first. Past the end: VAR is empty and `$?` = -1; else `$?` = the bytes taken. |
+| `recv NODE [MS [N]]` | Any other node (a tty, `/dev/spi1`): see [Any node](#any-node-a-tty-spi). |
 | `pack ITEM...` | Adds items to the answer (for long or looped answers). |
 | `send NODE ITEM...` | Adds the items, writes the answer as one message and clears it. To the held port it answers the sender of the message received last. `$?` = bytes written (0: the router's way was full, -1: refused, such as an empty message). |
 | `write NODE TEXT` | As above (text only); on the held port it answers the sender too. |
@@ -347,6 +348,9 @@ big-endian.
 | `str8` | a length byte, then the text |
 | `word` (take only) | the next word of a text message: blanks and the line end (`\r`, `\n`) part words |
 | `text` (take only) | the rest of a text message, without leading blanks and line end; bytes below 0x20 show as `.` |
+| `sum8` `sum8:N` (pack only) | 1: the sum of the bytes so far in the answer, from byte N on (0: all), modulo 256 |
+| `xor8` `xor8:N` (pack only) | 1: the XOR of the bytes so far, from byte N on |
+| `msg` `msg:N` (pack only) | the message received last, from its byte N on, while the answer has not grown over it |
 
 An item of `pack` and `send` is a bare number, one byte (`0x80`, `$type`), or `TYPE:VALUE`
 (`u16:256`, `i8:-1`, `f32:1.5`, `str8:Camera`, `u16:$speed`). A number is cut to its field's bits;
@@ -355,7 +359,10 @@ a value that is not a number stops the script with `not a number`.
 **One buffer.** A script has one 160-byte buffer: the message received, then the answer built in
 its place. So `take` after the first `pack` stops the script with `message gone` (take what you
 need first), and an answer over 160 bytes stops it with `message too long`. The answer is cleared
-by `send` and by `recv`. The buffer is on the heap only while the script holds a port (or packs).
+by `send` and by `recv`. The buffer is on the heap only while the script holds a port (or packs,
+or reads a node). The first `pack` moves the message to the buffer's end: the item `msg` copies it
+into the answer (`send $port 0x89 0 $n msg`) as long as answer + message fit in 160 bytes; past
+that the message is gone (`msg` then stops the script with `message gone`).
 
 **A server.** The camera's protocol: a request is a type byte and its fields; an answer is the type
 | 0x80 and a status byte; an error is `FF`, the type and a code.
@@ -403,8 +410,9 @@ The message `01 02 03 ff ff fe ff ff ff ff ff ff ff fb` prints `1 515 -1 -2 4294
 
 Good to know:
 
-- **A script holds one port.** A `recv` of another path stops it with `one port only`; a path
-  without its `.N` with `not a port`; a port another task holds with `port busy`.
+- **A script holds one port.** A `recv` of another port stops it with `one port only`; a port
+  another task holds with `port busy`. A path without its `.N` is not a port: `recv` reads it as a
+  stream (below).
 - **Shell output goes to the script's stdout**, not to the sender: a command in a server prints
   where the shell prints. Answer with `send` / `write`.
 - **`kill` of a server** stops the task at once: its port handle is closed by the kernel only with
@@ -413,6 +421,57 @@ Good to know:
 - **A client** writes the server's path to its own port's `.N` (`write /drn/.200 193`), sends with
   `send /drn/200 ...`, and receives the answer with `recv /drn/200`. A `send` to a port the script
   does not hold opens it for that one write.
+
+### Any node: a tty, SPI
+
+`send`, `recv` and `take` work on any node, not only on a message port: a serial device's tty, the
+SPI node (`/dev/spi1`, vfs/dev/spidev.h), and so a binary protocol is a script (owner decision
+2026-12-02: the `frame` command is gone).
+
+| Statement | Does |
+|---|---|
+| `send NODE ITEM...` | The items written to NODE in one write (a tty: the bytes on the line; SPI: one transaction, chip select low for all of them). `$?` = bytes written. |
+| `recv NODE [MS [N]]` | NODE (not a port) is opened while this `recv` waits, then closed. With N: waits until N bytes (1..160) came, or MS ms are over; without N: until the first bytes (one read). The script sleeps; a node with `poll()` (the ttys) wakes it when bytes come, one without (SPI) is read again every ms. `$?` = the bytes received (fewer than N: a short reply), -1 none in MS ms (or the node does not open). MS 0: what is there now, no wait. |
+| `take VAR TYPE [@N]` | The fields of what came, as from a port. |
+
+The bytes go into the script's one buffer (the request of a held port is overwritten: take its
+fields first). A tty keeps what comes between two `recv`s in its own buffer: drain it with
+`recv NODE 0 160` before a request whose answer you want.
+
+**Check bytes.** `sum8` and `xor8` are one byte made of the bytes before them in the same
+answer: `sum8:1` from byte 1 on (Pelco-D leaves out its FF), `xor8` from byte 0 (Pelco-P):
+
+```text
+set addr 1
+set z 0x1234
+send /dev/ttyS3 0xFF $addr 0x00 0x4F u16:$z sum8:1      # Pelco-D: FF 01 00 4F 12 34 96
+send /dev/ttyS3 0xA0 0 0x00 0x20 0 0 0xAF xor8         # Pelco-P: A0 00 00 20 00 00 AF 2F
+```
+
+**A request and its reply,** relayed to a port's client (the reply's bytes after a header):
+
+```text
+recv /dev/ttyS3 0 160                  # drop what came before
+send /dev/ttyS3 0xFF 1 0 0x51 0 0 sum8:1
+recv /dev/ttyS3 300 7                  # up to 7 bytes in 300 ms
+set n $?
+send /drn/193 0x89 0 $n msg            # 89, status, count, the bytes
+```
+
+**SPI**: the chip select is a pin node (`pin cs3 RB14 out 1`), given to the bus node once:
+
+```text
+spi1 -c cs3 -s 1000000 -m 0            # select node, clock, mode
+send /dev/spi1 0x9F 0 0 0              # one transaction
+recv /dev/spi1 0                       # its 4 received bytes: $? 4
+take id u16 @1
+```
+
+**Value maps** (a device's units to its field) are `set` lines in float, step by step:
+`set z $deg * -980.562` then `set z $z + 67744.78` then `send ... u16:$z`. A float to a whole
+field is cut toward 0 (as a C cast) and then to the field's bits; clamp first (`if $z < 0`...).
+Each result is kept as text with 7 significant digits, so a long chain can differ from C in the
+last unit: write the steps so that matters little, or test them against the C reference.
 
 ---
 
@@ -506,8 +565,8 @@ line number:
 | `not found` | `goto` or `run` to a label that does not exist |
 | `line too long` | over 95 characters as written (indentation included, a comment after it apart) or after substitution, or over 16 words |
 | `out of memory` | `run`, `recv` or `pack` found no heap or task slot |
-| `not a port`, `port busy`, `one port only` | `recv`: see [Message ports](#message-ports-recv-take-pack-send) |
-| `message gone`, `message too long` | `take` after `pack`; an answer over 160 bytes |
+| `port busy`, `one port only` | `recv`: see [Message ports](#message-ports-recv-take-pack-send) |
+| `message gone`, `message too long` | `take` after `pack`, `msg` after the answer grew over it; an answer over 160 bytes |
 
 `as` prints `open failed`, `not a file`, `bad argument` (more than 9 arguments) or
 `out of memory` when it cannot start a script, and `-as: cannot read` when a script's file cannot
@@ -569,10 +628,10 @@ PIC24 (XC16 v2.10, -O1):
 
 | Item | Size |
 |---|---|
-| Code and constants | 11.8 KB (`argscript.o`); 13.3 KB more in a linked PIC24FJ1024GA606 board with its C library parts |
-| Static RAM | 316 B (three line buffers and the words of a line, shared by all scripts) |
-| Heap, per script | 100 B, + the file's path and the arguments ($0..$9); + 32 B per variable once it exists |
-| Heap, per server | + 160 B and the port's path while it holds a port (or packs an answer) |
+| Code and constants | 12.6 KB (`argscript.o`: 11.8 KB before `recv` on any node and `sum8` / `xor8` / `msg`, 2026-12-02, +0.8 KB); about 1.5 KB more linked with its C library parts |
+| Static RAM | 318 B (three line buffers and the words of a line, shared by all scripts) |
+| Heap, per script | 102 B, + the file's path and the arguments ($0..$9); + 32 B per variable once it exists |
+| Heap, per server | + 160 B and the port's path while it holds a port (or packs an answer, or reads a node) |
 
 The PIC24FJ64GP202 reference build (LETS's 64 KB floor: kernel, vfs, shell, commands) leaves
 about 5 KB of program memory; ArgScript does not fit in it (nor did its smaller first version at
@@ -666,7 +725,9 @@ make as-rfs RFS=../router-fs       # the port on router-fs's LETS driver and a r
 ```
 
 The host test runs the interpreter on fake nodes, a fake message port (payloads arriving at given
-times from given senders), a fake clock and a fake scheduler; it covers every statement, the
+times from given senders), a fake tty (loopback, or a device's scripted replies in pieces), a fake
+SPI node, a fake clock and a fake scheduler; `tests/test_pin.c` runs `send` / `recv` / `take` on
+the real kernel (the SPI node with a pin as its chip select, a stream node that `poll()` wakes); it covers every statement, the
 fixed bugs, the time budget, the jump cache and every example of this page. `as-rfs` runs a
 server script against the real router files (IDENTIFY byte-exact, two senders, a short request,
 an answer over 160 bytes, the port let go at the script's end). When you change the interpreter,
@@ -685,8 +746,9 @@ A in LO..HI    T1 and T2 or T3      left to right
 case $v / of 1 0x02 / else / end
 while COND ... end   repeat N ... end   break   goto label   wait MS
 read VAR NODE   write NODE TEXT\n   get VAR NODE   put NODE VALUE
-recv PORT [MS]  take VAR u8|i8|u16|i16|u32|i32|f32|str8|word|text [@N]
+recv PORT [MS]  recv NODE [MS [N]]  take VAR u8|i8|u16|i16|u32|i32|f32|str8|word|text [@N]
 pack ITEM...    send NODE ITEM...   ITEM: 0x80  u16:256  i8:-1  f32:1.5  str8:text
+                                    sum8[:N]  xor8[:N]  msg[:N]
 run TASK label  exit                kill NAME (shell)
 $name $0..$9 $# $?                  any other line: a shell command, $? = its result
 ```

@@ -26,6 +26,8 @@
  *   run TASK name             new script task from :name, with a copy of the variables
  *   read x node / write node text / get x node / put node value
  *   recv port [ms] / take x u8 / pack u8:1 / send port 0x80 str8:hi
+ *   recv node [ms [n]]        any other node (a tty, /dev/spi1): n bytes, or what came in ms
+ *   send /dev/ttyS3 0xFF $a 0 0x20 0 0 sum8:1    sum8 / xor8 [:from], msg [:from] (pack only)
  *   $x $0..$9 $# $?           a variable, the arguments, their count, the last result
  *   anything else             command line for system(), $? = its result
  * @endcode

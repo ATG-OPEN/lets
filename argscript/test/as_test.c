@@ -262,24 +262,102 @@ static bool arrived(void)
 }
 
 /* a payload has come: the task poll() registered runs again */
+static bool tty_arrived(void);
+static int tty_waiter;
+
 static void deliver(void)
 {
 	if (port_waiter >= 0 && arrived()) {
 		tasks[port_waiter].wake_tick = now;
 		port_waiter = -1;
 	}
+
+	if (tty_waiter >= 0 && tty_arrived()) {
+		tasks[tty_waiter].wake_tick = now;
+		tty_waiter = -1;
+	}
 }
 
+/* fd 25 (the SPI node) has no poll handler: always ready */
 int t_poll(struct pollfd *fds, nfds_t n, int timeout)
 {
 	polls++;
-	fds[0].revents = (fds[0].fd == 20 && arrived()) ? POLLIN : 0;
+	fds[0].revents = ((fds[0].fd == 20 && arrived()) || (fds[0].fd == 24 && tty_arrived()) || fds[0].fd == 25) ?
+				 POLLIN :
+				 0;
 
 	if (n == 1 && fds[0].revents == 0 && timeout != 0) {
-		port_waiter = current;
+		if (fds[0].fd == 24) {
+			tty_waiter = current;
+		} else {
+			port_waiter = current;
+		}
 	}
 
 	return fds[0].revents != 0;
+}
+
+/* ------------------------------- fake tty -------------------------------- */
+/*
+ * /dev/ttyS3 (no companion: a stream): bytes arrive at a time; a read takes those that have
+ * arrived (0: none, as LETS's ttys), a write is logged as [tty ..]. The device: in loopback what
+ * is written comes back at once; else each write takes the next scripted reply (dev_reply()), its
+ * bytes arriving from `delay` ms after the write, `gap` ms apart. /dev/nodev does not open.
+ */
+static struct {
+	uint64_t at;
+	uint8_t b;
+} tty_in[512];
+static int tty_n, tty_next, tty_waiter = -1, tty_opens, tty_open_now;
+static bool tty_loop;
+
+typedef struct {
+	unsigned delay, gap;
+	uint8_t len;
+	uint8_t b[64];
+} reply_t;
+
+static reply_t replies[8];
+static int replies_n, replies_next;
+
+static int hex_bytes(const char *hex, uint8_t *b)
+{
+	unsigned v;
+	int k, n = 0;
+
+	while (sscanf(hex, " %x%n", &v, &k) == 1) {
+		b[n++] = (uint8_t)v;
+		hex += k;
+	}
+
+	return n;
+}
+
+/* bytes on the line at `at` ms (stale bytes, a device talking by itself) */
+static void tty_bytes(uint64_t at, const char *hex)
+{
+	uint8_t b[64];
+	int n = hex_bytes(hex, b);
+
+	for (int i = 0; i < n; i++) {
+		tty_in[tty_n].at = at;
+		tty_in[tty_n++].b = b[i];
+	}
+}
+
+/* the device's answer to the next write */
+static void dev_reply(unsigned delay, unsigned gap, const char *hex)
+{
+	reply_t *r = &replies[replies_n++];
+
+	r->delay = delay;
+	r->gap = gap;
+	r->len = (uint8_t)hex_bytes(hex, r->b);
+}
+
+static bool tty_arrived(void)
+{
+	return tty_next < tty_n && tty_in[tty_next].at <= now;
 }
 
 static void log_hex(const char *head, const void *buf, size_t len)
@@ -298,6 +376,8 @@ static void log_hex(const char *head, const void *buf, size_t len)
 /* ------------------------------- fake nodes ------------------------------- */
 
 static char out[4096]; /* everything the script did, in order */
+static uint8_t spi_rx[64];
+static size_t spi_n;
 static char file_a[128] = "hello file";
 static char file_b[128];
 static float pot = 0.5f;
@@ -337,6 +417,13 @@ int t_open(const char *path, int flags, ...)
 		return 23;
 	if (strcmp(path, "/hex") == 0)
 		return 22;
+	if (strcmp(path, "/dev/ttyS3") == 0) {
+		tty_opens++;
+		tty_open_now++;
+		return 24;
+	}
+	if (strcmp(path, "/dev/spi1") == 0)
+		return 25;
 	/* a script's file is opened by its whole path, from where it started */
 	if (strcmp(path, "/d5/here") == 0 || (strcmp(path, "here") == 0 && task_streams()->cwd == 5))
 		return 10;
@@ -427,6 +514,8 @@ int t_close(int fd)
 		port_open = false;
 		port_closes++;
 	}
+	if (fd == 24)
+		tty_open_now--;
 	return 0;
 }
 
@@ -437,6 +526,24 @@ ssize_t t_read(int fd, void *buf, size_t len)
 	if (fd == 3) {
 		memcpy(buf, &pot, sizeof(pot));
 		return sizeof(pot);
+	}
+
+	/* the tty: the bytes that have arrived */
+	if (fd == 24) {
+		size_t n = 0;
+
+		while (n < len && tty_arrived())
+			((uint8_t *)buf)[n++] = tty_in[tty_next++].b;
+		return (ssize_t)n;
+	}
+
+	/* the SPI node: the bytes of the last transaction, once */
+	if (fd == 25) {
+		size_t n = (spi_n < len) ? spi_n : len;
+
+		memcpy(buf, spi_rx, n);
+		spi_n = 0;
+		return (ssize_t)n;
 	}
 
 	/* the next payload that has arrived; 0: none */
@@ -494,6 +601,37 @@ ssize_t t_write(int fd, const void *buf, size_t len)
 
 	if (fd == 22) {
 		log_hex("hex", buf, len);
+		return len;
+	}
+
+	if (fd == 24) {
+		const uint8_t *b = buf;
+
+		log_hex("tty", buf, len);
+		if (tty_loop) {
+			for (size_t i = 0; i < len; i++) {
+				tty_in[tty_n].at = now;
+				tty_in[tty_n++].b = b[i];
+			}
+		} else if (replies_next < replies_n) {
+			reply_t *r = &replies[replies_next++];
+
+			for (int i = 0; i < r->len; i++) {
+				tty_in[tty_n].at = now + r->delay + (uint64_t)i * r->gap;
+				tty_in[tty_n++].b = r->b[i];
+			}
+		}
+		return len;
+	}
+
+	/* the SPI node: one transaction, a chip that answers each byte with its complement */
+	if (fd == 25) {
+		const uint8_t *b = buf;
+
+		log_hex("spi", buf, len);
+		for (size_t i = 0; i < len && i < sizeof(spi_rx); i++)
+			spi_rx[i] = (uint8_t)~b[i];
+		spi_n = len;
 		return len;
 	}
 
@@ -632,6 +770,12 @@ static void reset(void)
 	port_closes = 0;
 	port_waiter = -1;
 	polls = 0;
+	tty_n = tty_next = 0;
+	tty_waiter = -1;
+	tty_opens = tty_open_now = 0;
+	tty_loop = false;
+	replies_n = replies_next = 0;
+	spi_n = 0;
 	script_calls = 0;
 	tick_calls = 0;
 }
@@ -1120,7 +1264,7 @@ static void test_port(void)
 	verify("port: closed at exit", !port_open && port_closes == 1, "closed once");
 
 	/* not a port, busy, one port only */
-	check("recv: no companion .N", "recv /drn/194", 5, "{-as line 1: not a port}");
+	check("recv: no companion .N: a stream, its read fails", "recv /drn/194 5\necho $?", 10, "[echo -1]");
 	check("recv: N held by another", "recv /drn/195", 5, "{-as line 1: port busy}");
 	reset();
 	msg(0, 'A', "01");
@@ -1135,6 +1279,112 @@ static void test_port(void)
 	run_tasks(10);
 	expect("kill: the port stays open without VFS_FD_TASK", out, "[port open]");
 	port_open = false;
+}
+
+/* send / recv / take on a stream node: a tty (fake above), the SPI node */
+static void test_stream(void)
+{
+	char d[80];
+
+	/* Pelco-D: FF ADDR C1 C2 D1 D2 SUM(ADDR..D2); Pelco-P: A0 ADDR-1 C1 C2 D1 D2 AF XOR(A0..AF) */
+	check("send: sum8 from index 1 (Pelco-D)", "set addr 1\nset z 0x1234\nsend /dev/ttyS3 0xFF $addr 0x00 0x4F u16:$z sum8:1",
+	      5, "[tty ff 01 00 4f 12 34 96]");
+	check("send: xor8 of all (Pelco-P)", "send /dev/ttyS3 0xA0 0 0 0x20 0 0 0xAF xor8", 5, "[tty a0 00 00 20 00 00 af 2f]");
+	check("send: sum8 of all, over pack lines, wraps", "pack 0xFF 0xFF\npack 3 sum8\nsend /hex xor8:3 sum8:9",
+	      5, "[hex ff ff 03 01 01 00]");
+	check("send: a float to u16 (truncated)", "set z 1000 * 1.5\nset y $z + 0.75\nsend /hex u16:$y u8:$y", 5,
+	      "[hex 05 dc dc]");
+	check("send: an unknown type", "send /hex u24:5 sum9", 5, "{-as line 1: not a number}");
+	check("send: sum8 bad argument", "send /hex 1 sum8:x", 5, "{-as line 1: bad argument}");
+	check("pack: msg, the message after the answer's start", "send /hex 1 2 3 4\npack 9\nsend /hex msg", 5,
+	      "[hex 01 02 03 04]{-as line 3: message gone}");
+	reset();
+	msg(0, 'A', "00 01 02 03 04 05");
+	msg(0, 'B', "0a 0b 0c 0d 0e 0f");
+	argscript_start("t", "recv /drn/193\npack 0x80 msg:4 msg\npack 7 msg:2\nsend /drn/193\n"
+			     "recv /drn/193 0\nrepeat 26\npack 1 2 3 4 5 6\nend\npack msg:1");
+	run_tasks(5);
+	expect("pack: msg, msg:N, the answer grows over it", out,
+	       "[>A 80 04 05 00 01 02 03 04 05 07 02 03 04 05]{-as line 9: message gone}");
+	check("take: sum8 is not a field", "pack 1\ntake a sum8", 5, "{-as line 2: bad argument}");
+
+	/* loopback: what is sent comes back */
+	reset();
+	tty_loop = true;
+	argscript_start("t", "send /dev/ttyS3 0xFF 1 0 0x20 0 0 sum8:1\nrecv /dev/ttyS3 50 7\necho $?\n"
+			     "take a u8\ntake b u8 @6\necho $a $b\ntake c u8\necho [$c] $?");
+	run_tasks(10);
+	expect("tty: loopback", out, "[tty ff 01 00 20 00 00 21][echo 7][echo 255 33][echo [] -1]");
+	verify("tty: closed after recv", tty_open_now == 0, "no handle left");
+
+	/* a device that answers 7 bytes, 20 ms after the request, 2 ms apart: recv waits for all */
+	reset();
+	dev_reply(20, 2, "ff 01 00 59 12 34 a0");
+	argscript_start("t", "send /dev/ttyS3 0xFF 1 0 0x51 0 0 sum8:1\nwhen\nrecv /dev/ttyS3 300 7\nset r $?\nwhen\n"
+			     "echo $r\ntake p u16 @4\necho $p");
+	run_tasks(400);
+	expect("tty: a reply in pieces, N bytes", out, "[tty ff 01 00 51 00 00 52][@0][@32][echo 7][echo 4660]");
+	snprintf(d, sizeof(d), "%u task calls, %d polls", script_calls, polls);
+	verify("tty: no busy wait", script_calls < 16 && polls < 12, d);
+
+	/* nothing comes: -1 after MS */
+	reset();
+	argscript_start("t", "recv /dev/ttyS3 100 4\nset r $?\nwhen\necho $r");
+	run_tasks(200);
+	expect("tty: timeout", out, "[@101][echo -1]");
+	snprintf(d, sizeof(d), "%u task calls", script_calls);
+	verify("tty: the timeout sleeps", script_calls < 6, d);
+
+	/* a short reply: what came in MS */
+	reset();
+	dev_reply(10, 1, "06 07 08");
+	argscript_start("t", "send /dev/ttyS3 1\nrecv /dev/ttyS3 50 7\nset r $?\nwhen\necho $r\ntake a u8 @2\n"
+			     "echo $a\ntake b u8\necho [$b] $?");
+	run_tasks(100);
+	expect("tty: a short reply", out, "[tty 01][@51][echo 3][echo 8][echo [] -1]");
+
+	/* without N: the first bytes that come */
+	reset();
+	dev_reply(5, 10, "41 42");
+	argscript_start("t", "send /dev/ttyS3 0x3F\nrecv /dev/ttyS3 100\nset r $?\nwhen\necho $r\ntake w text\necho $w");
+	run_tasks(100);
+	expect("tty: without N, the first bytes", out, "[tty 3f][@5][echo 1][echo A]");
+
+	/* MS 0: what is there now (drain stale bytes before a request), then nothing */
+	reset();
+	tty_bytes(0, "aa bb cc");
+	argscript_start("t", "recv /dev/ttyS3 0 160\necho $?\nrecv /dev/ttyS3 0 160\necho $?");
+	run_tasks(5);
+	expect("tty: MS 0 drains", out, "[echo 3][echo -1]");
+
+	check("recv: a node that does not open", "recv /dev/nodev 10\necho $?", 20, "[echo -1]");
+
+	/* a port server driving a tty: the port is held, the tty read into the same buffer */
+	reset();
+	msg(0, 'A', "09 00 51 00 00");
+	msg(50, 'B', "00");
+	dev_reply(20, 1, "ff 01 00 59 12 34 a0");
+	argscript_start("cam", "while 1\n    recv /drn/193\n    take type u8\n"
+			       "    if $type == 9\n        take c1 u8\n        take c2 u8\n        take d1 u8\n"
+			       "        take d2 u8\n        recv /dev/ttyS3 0 160\n"
+			       "        send /dev/ttyS3 0xFF 1 $c1 $c2 $d1 $d2 sum8:1\n        recv /dev/ttyS3 300 7\n"
+			       "        set n $?\n        send /drn/193 0x89 0 $n msg\n"
+			       "    else\n        send /drn/193 0x80 0\n    end\nend");
+	run_tasks(100);
+	expect("tty: a port server with a device", out,
+	       "[tty ff 01 00 51 00 00 52][>A 89 00 07 ff 01 00 59 12 34 a0][>B 80 00]");
+	verify("tty: the port stays held", port_open && tty_open_now == 0, "port open, tty closed");
+
+	/* the SPI node: one send = one transaction, recv its bytes (no poll: always ready) */
+	check("spi: send, recv, take",
+	      "send /dev/spi1 0x9F 0 0\nrecv /dev/spi1 10\necho $?\ntake a u8 @1\ntake b u16 @1\necho $a $b", 20,
+	      "[spi 9f 00 00][echo 3][echo 255 65535]");
+	reset();
+	argscript_start("t", "recv /dev/spi1 20\nset r $?\nwhen\necho $r");
+	run_tasks(50);
+	snprintf(d, sizeof(d), "%u task calls", script_calls);
+	expect("spi: nothing to read times out", out, "[@21][echo -1]");
+	verify("spi: no spin without poll", script_calls < 30, d);
 }
 
 /* the examples of docs/argscript.md, as they are there (the nodes are this test's fakes) */
@@ -1212,6 +1462,7 @@ int main(void)
 	test_jumps();
 	test_budget();
 	test_port();
+	test_stream();
 	test_doc();
 
 	/* the long run tasks left over from the last tests must not leak */
