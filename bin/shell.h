@@ -50,10 +50,14 @@ int shell_initialize(void);
 void shell_wait(task_t *t);
 
 /**
- * @brief shell_wait(), and the key @p key stops @p t too (`top -d`: `q`). Ctrl-C (0x03) stops a
- * waited task on a terminal and on a link (a payload with 0x03 in it, netsh); on a link the key
- * counts alone on its line (`q`, `q\n`), and every other byte that comes while waiting is kept
- * for the lines after the wait.
+ * @brief shell_wait(), and the key @p key stops @p t too (`top -d`: `q`; a letter in either case).
+ * Ctrl-C (0x03) stops a waited task on a terminal and on a link (a payload with 0x03 in it,
+ * netsh); on a link the key counts alone on its line (`q`, `Q\n`), and so does any other whole
+ * line (it runs after the task: the user wants the shell back). The shell ends a line after the
+ * stopped task's output before its prompt. On a link a waited task also stops when the session
+ * ends: a new party on the input (vfs_peer_new(): netsh's next sender or its idle end; its line is
+ * then the password) or a line `logout`. Without a key (shell_wait()) the other bytes that come
+ * while waiting are kept for the lines after the wait.
  */
 void shell_wait_key(task_t *t, char key);
 

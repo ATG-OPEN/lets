@@ -69,8 +69,11 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   name; /dev/null is LETS's, made by vfs_initialize(); `rc FILE` is LETS's `opt/rc.c`; test
   tests/test_binopt.c),
   `top -d S [-n N]` full screen every S s (ESC[H/2J/K/J), also over netsh; the shell stops a waited
-  task on Ctrl-C on a link too (a 0x03 byte in the input; other bytes kept as later lines) and on a
-  key the command names (`shell_wait_key()`: top's `q`); tests/test_top.c, `vfs_blk_register()`; `vfs_peer_new()` - a driver
+  task on Ctrl-C on a link too (a 0x03 byte in the input; other bytes kept as later lines), on a
+  key the command names (`shell_wait_key()`: top's `q` / `Q`; then any whole line too), on a
+  line `logout` and on a new party (vfs_peer_new(): netsh's next sender / idle end), with a clean
+  line before the prompt; a shell line over 127 characters is refused whole (`line too long`);
+  tests/test_top.c, tests/test_netsh.c (a netsh-like port that takes what fits), `vfs_blk_register()`; `vfs_peer_new()` - a driver
   signals a new peer on an input (the shell then asks its password again).
 - **C library from vfs:** `open`, `read`, `write`, `close`, `lseek`, `system`, `malloc`, `free`;
   the POSIX line (`lib/posix.h`, programs include no kernel/vfs header for these): `chdir`,

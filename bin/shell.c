@@ -66,13 +66,14 @@
 #include "../lib/sha256.h"
 #endif
 
-#define SHELL_BUFFER_SIZE 128 /* longest command line */
+#define SHELL_BUFFER_SIZE 128 /* a command line with its end: 127 characters at most */
 
 #ifndef SHELL_HISTORY
 #define SHELL_HISTORY 2 /* earlier lines kept for Up / Down (0 = none), 128 B each */
 #endif
 
 #define SHELL_PROMPT "> "
+#define SHELL_TOO_LONG "line too long\n" /* a line over 127 characters: refused whole */
 
 #ifndef SHELL_PASSWORD_DEFAULT
 #define SHELL_PASSWORD_DEFAULT "123456" /* known to everyone: set your own in the startup script */
@@ -107,6 +108,8 @@ typedef struct {
 	bool prompted;	     /* the prompt for this line is shown */
 	bool done;	     /* a link: a line ran, its prompt is still to go */
 	bool last_cr;	     /* the previous key was '\r' (a "\r\n" Enter) */
+	bool overlong;	     /* a line longer than the buffer: what comes is dropped up to its end,
+				then "line too long"; nothing of it runs */
 	uint8_t escape;	     /* 0, or 1 after ESC, 2 after ESC [ */
 	uint8_t idle;	     /* polls with no input, on a link */
 	task_t *wait;	     /* a task a command left running: no prompt, no input until it ends */
@@ -173,47 +176,180 @@ void shell_wait(task_t *t)
 	shell_wait_key(t, 0);
 }
 
-/* the waited task stopped (Ctrl-C, its quit key) */
-static void shell_wait_stop(void)
+static void shell_print(const char *text);
+
+/* the waited task stopped (Ctrl-C, its quit key, the session's end): a clean line after it */
+static void shell_wait_stop(bool ctrl_c)
 {
-	task_stop_byname(shell->wait->info.name);
+	task_t *t = shell->wait;
+
 	shell->wait = NULL;
+	if (t->state != TASK_UNUSED && t->entry == shell->wait_entry) {
+		task_stop_arg(t->info.name, t->arg); /* this one, not another of its name */
+	}
+	if (isatty(0)) {
+		shell_print(ctrl_c ? "^C\r\n" : "\r\n");
+	} else {
+		shell_print("\n");
+	}
+	shell_flush();
+}
+
+/* @p c stops the waited task: its quit key, either case (`q`, `Q`) */
+static bool shell_quit_key(char c)
+{
+	char q = shell->quit;
+
+	if (q == 0) {
+		return false;
+	}
+	if ((q >= 'a' && q <= 'z') || (q >= 'A' && q <= 'Z')) {
+		return (c | 0x20) == (q | 0x20);
+	}
+	return c == q;
+}
+
+/* the buffer holds a whole line `logout`: the session ends */
+static bool shell_logout_line(void)
+{
+	const char *b = shell->buffer;
+	unsigned int n = shell->length;
+
+	for (unsigned int i = 0; i + 6u < n + 1u; i++) {
+		if ((i == 0u || b[i - 1] == '\n' || b[i - 1] == '\r') && i + 6u < n &&
+		    memcmp(b + i, "logout", 6) == 0 && (b[i + 6] == '\n' || b[i + 6] == '\r')) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool shell_eol(char c)
+{
+	return c == '\n' || c == '\r';
+}
+
+/* a link: the line at the buffer's end is too long; it goes, and the rest of it as it comes */
+static void shell_cut_tail(void)
+{
+	while (shell->length > 0 && !shell_eol(shell->buffer[shell->length - 1])) {
+		shell->length--;
+	}
+	shell->overlong = true;
 }
 
 /*
- * A link while a command's task runs: what comes is read on, so a Ctrl-C (0x03 in a payload) stops
- * the task. A quit key alone on its line (`q`, `q\n`) stops it too. Those bytes are dropped; every
- * other byte stays in the line buffer, the lines that run after the wait.
+ * A link: @p size bytes just read to @p b. While a cut line is dropped, its bytes up to its end go
+ * and "line too long" is said (with the prompt after it); returns the bytes kept, moved to @p b.
+ */
+static unsigned int shell_link_cut(char *b, unsigned int size)
+{
+	unsigned int i = 0;
+
+	if (!shell->overlong) {
+		return size;
+	}
+	while (i < size && !shell_eol(b[i])) {
+		i++;
+	}
+	if (i == size) {
+		return 0;
+	}
+	shell->overlong = false;
+	shell_print(SHELL_TOO_LONG);
+	shell->done = true;
+	memmove(b, b + i + 1u, size - i - 1u);
+	return size - i - 1u;
+}
+
+/*
+ * A link while a command's task runs: what comes is read on.
+ * - Ctrl-C (0x03 anywhere in a payload) stops the task.
+ * - A new party on the input (vfs_peer_new(): netsh's next sender, or the same one after its idle
+ *   time) ends the session: the task stops, what the old party sent is dropped, the new bytes
+ *   are its password line.
+ * - A task waited with a quit key (`top -d`: q): q or Q alone on its line stops it, and so does
+ *   any other whole line (the user wants the shell back: `logout`, drn-sh's blank line of a new
+ *   session); that line runs after it.
+ * - Any other task (a long listing, a script): the bytes are kept for the lines after the wait,
+ *   and a line `logout` stops it (the session ends).
+ * The buffer full: the next bytes are still read, for Ctrl-C and a new party; the line at the
+ * buffer's end then is too long, it is refused (not run in pieces) and the bytes after its end
+ * are kept as far as there is room.
  */
 static void shell_link_keys(void)
 {
-	char *b = shell->buffer + shell->length;
-	int size = (shell->length < SHELL_BUFFER_SIZE - 1u)
-			   ? read(0, b, SHELL_BUFFER_SIZE - 1u - shell->length)
-			   : 0;
-	bool stop = false;
+	char spare[16];
+	bool full = shell->length >= SHELL_BUFFER_SIZE;
+	char *b = full ? spare : shell->buffer + shell->length;
+	int size = read(0, b, full ? sizeof(spare) : SHELL_BUFFER_SIZE - shell->length);
+	bool stop = false, ctrl_c = false, line = false;
 	int k = 0;
 
-	for (int i = 0; i < size; i++) {
-		bool line_start = (shell->length + (unsigned)k == 0u) || b[k - 1] == '\n' || b[k - 1] == '\r';
+	if (size <= 0) {
+		return;
+	}
 
+#ifndef SHELL_NO_PASSWORD
+	if (vfs_peer_changed(0)) {
+		/* a new party: the old one's command and bytes go; its line is a password */
+		if (!full) {
+			memmove(shell->buffer, b, (size_t)size);
+			shell->length = (unsigned int)size;
+		} else {
+			shell->length = 0;
+		}
+		shell->overlong = false;
+		shell->granted = 0;
+		shell_wait_stop(false);
+		return;
+	}
+#endif
+
+	for (int i = 0; i < size; i++) {
 		if (b[i] == 0x03) {
-			stop = true;
+			stop = ctrl_c = true;
 			continue;
 		}
-		if (shell->quit != 0 && b[i] == shell->quit && line_start &&
+		bool line_start = (full ? k == 0 : shell->length + (unsigned)k == 0u) ||
+				  (k > 0 && (b[k - 1] == '\n' || b[k - 1] == '\r')) ||
+				  (k == 0 && !full && (shell->buffer[shell->length - 1] == '\n' ||
+						       shell->buffer[shell->length - 1] == '\r'));
+
+		/* the quit key alone on its line (`q`, `Q\n`): a link has no single keys */
+		if (shell_quit_key(b[i]) && line_start &&
 		    (i + 1 == size || b[i + 1] == '\n' || b[i + 1] == '\r')) {
 			stop = true;
-			while (i + 1 < size && (b[i + 1] == '\n' || b[i + 1] == '\r'))
+			while (i + 1 < size && (b[i + 1] == '\n' || b[i + 1] == '\r')) {
 				i++;
+			}
 			continue;
 		}
+		line |= (b[i] == '\n' || b[i] == '\r');
 		b[k++] = b[i];
 	}
-	if (size > 0)
-		shell->length += (unsigned)k;
-	if (stop)
-		shell_wait_stop();
+
+	if (full && k > 0) {
+		shell_cut_tail();
+	}
+	k = (int)shell_link_cut(b, (unsigned int)k);
+	if (full && (unsigned int)k > SHELL_BUFFER_SIZE - shell->length) {
+		k = (int)(SHELL_BUFFER_SIZE - shell->length); /* no room: lost */
+	}
+	if (full) {
+		memmove(shell->buffer + shell->length, spare, (size_t)k);
+	}
+	shell->length += (unsigned int)k;
+
+	if (shell->quit != 0 && line) {
+		stop = true; /* an interactive task: a whole line takes the shell back */
+	} else if (line && shell_logout_line()) {
+		stop = true;
+	}
+
+	if (stop) {
+		shell_wait_stop(ctrl_c);
+	}
 }
 
 #ifndef SHELL_NO_PASSWORD
@@ -682,6 +818,13 @@ static void shell_enter(void)
 	shell->length = 0;
 	shell->prompted = false;
 
+	/* keys were dropped at the full line: none of it runs (a cut line could do anything) */
+	if (shell->overlong) {
+		shell->overlong = false;
+		shell_print(SHELL_TOO_LONG);
+		return;
+	}
+
 	/* an empty line: the new line and the prompt go out together */
 	if (length > 0) {
 		shell_flush(); /* the line ends before the command's output */
@@ -760,12 +903,14 @@ static void shell_key(char c)
 		unsigned int shown = shell->length;
 
 		shell->length = 0;
+		shell->overlong = false;
 		shell_redraw(shown);
 		break;
 	}
 	case KEY_CTRL_C:
 		shell_print("^C\r\n");
 		shell->length = 0;
+		shell->overlong = false;
 		shell->prompted = false;
 		break;
 	case KEY_TAB:
@@ -778,6 +923,8 @@ static void shell_key(char c)
 		if ((unsigned char)c >= ' ' && shell->length < SHELL_BUFFER_SIZE - 1) {
 			shell->buffer[shell->length++] = c;
 			shell_write(&c, 1);
+		} else if ((unsigned char)c >= ' ') {
+			shell->overlong = true; /* not echoed; Enter refuses the line */
 		}
 		break;
 	}
@@ -807,8 +954,17 @@ static void shell_lines(bool all)
 			n++;
 		}
 
-		/* a full buffer has to go too: nothing can come after it */
-		if (n == shell->length && !all && shell->length < SHELL_BUFFER_SIZE - 1) {
+		/* no end yet: it may still come */
+		if (n == shell->length && !all && shell->length < SHELL_BUFFER_SIZE) {
+			return;
+		}
+
+		/*
+		 * Longer than the buffer: never run in pieces (the rest would be a command of its own).
+		 * It is dropped up to its end as it comes, then "line too long" and the prompt.
+		 */
+		if (n == SHELL_BUFFER_SIZE) {
+			shell_cut_tail();
 			return;
 		}
 
@@ -876,9 +1032,11 @@ static inline __attribute__((always_inline)) int shell_poll(void *args)
 			char keys[8];
 			int size = read(0, keys, sizeof(keys));
 
-			if (size > 0 && (memchr(keys, 0x03, (size_t)size) != NULL ||
-					 (shell->quit != 0 && memchr(keys, shell->quit, (size_t)size) != NULL))) {
-				shell_wait_stop();
+			for (int i = 0; i < size; i++) {
+				if (keys[i] == 0x03 || shell_quit_key(keys[i])) {
+					shell_wait_stop(keys[i] == 0x03);
+					break;
+				}
 			}
 
 			return 10;
@@ -954,12 +1112,19 @@ static inline __attribute__((always_inline)) int shell_poll(void *args)
 
 	shell->prompted = false;
 
-	int size = read(0, shell->buffer + shell->length, SHELL_BUFFER_SIZE - 1 - shell->length);
+	int size = read(0, shell->buffer + shell->length, SHELL_BUFFER_SIZE - shell->length);
 
 	if (size > 0) {
-		shell->length += (unsigned int)size;
+		shell->length += shell_link_cut(shell->buffer + shell->length, (unsigned int)size);
 		shell->idle = 0;
 		shell_lines(false);
+		shell_done();
+	} else if (shell->overlong && ++shell->idle >= SHELL_LINE_WAIT) {
+		/* a too long line with no end: the input stopped */
+		shell->overlong = false;
+		shell_print(SHELL_TOO_LONG);
+		shell->done = true;
+		shell_done();
 	} else if (shell->length > 0 && ++shell->idle >= SHELL_LINE_WAIT) {
 		shell_lines(true);
 	}

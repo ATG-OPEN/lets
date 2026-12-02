@@ -1,0 +1,333 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 ATG */
+
+/*
+ * The shell behind a network port, as drn-programs' netsh drives it (tests of the board findings
+ * 2026-12-02 on a PIC24 SCU-IO): a link shell (`shell < /dev/sh > /dev/sh`) on a node that works
+ * as netsh's /dev/sh250 - input in payloads, a new party marked with vfs_peer_new() when its
+ * first bytes are read, output into a 256-byte buffer that takes only what fits (a write may
+ * return 0: the DRN "full way") and that a port task drains while the way is open.
+ *
+ * Every board finding has its stage: a line over 127 characters refused whole; top -d stopped by
+ * q / Q / Ctrl-C with a clean line, by a whole line, by `logout` and by a new party (the session's
+ * end), also with the buffer full; the shell's password the built-in default (no `passwd`).
+ */
+#include "../kernel/task.h"
+#include "../kernel/storage.h"
+#include "../kernel/alloc.h"
+#include "../bin/shell.h"
+#include "../vfs/vfs.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+LETS_STORAGE(0, 32, 0, 0, 0, 8192);
+
+static int fails, checks;
+
+#define CHECK(c)                                                                     \
+	do {                                                                         \
+		checks++;                                                            \
+		if (!(c)) {                                                          \
+			fails++;                                                     \
+			fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+		}                                                                    \
+	} while (0)
+
+static uint64_t fake_us = 1000000u;
+
+static uint64_t fake_clock(void)
+{
+	return fake_us += 50u;
+}
+
+/* ---- the netsh model ---- */
+
+#define WAY_ROOM 256u /* netsh's NETSH_OUT */
+
+static char in_b[1024], out_b[32768], way[WAY_ROOM];
+static unsigned in_n, out_n, way_n;
+static int peer_next, way_open = 1;
+
+static int sh_read(void *args, void *buf, unsigned int n)
+{
+	(void)args;
+	if (in_n == 0)
+		return 0;
+	if (peer_next) {
+		peer_next = 0;
+		vfs_peer_new(); /* netsh: the new party's first bytes */
+	}
+	n = (n < in_n) ? n : in_n;
+	memcpy(buf, in_b, n);
+	memmove(in_b, in_b + n, in_n - n);
+	in_n -= n;
+	return (int)n;
+}
+
+/* what fits, maybe 0 */
+static int sh_write(void *args, void *buf, unsigned int n)
+{
+	(void)args;
+	if (n > WAY_ROOM - way_n)
+		n = WAY_ROOM - way_n;
+	memcpy(way + way_n, buf, n);
+	way_n += n;
+	return (int)n;
+}
+
+static const vfs_handler_t sh = {.read_handler = sh_read, .write_handler = sh_write};
+
+/* the port: 128 B a call to the party while the way is open */
+static int port_task(void *arg, uint64_t now)
+{
+	(void)arg, (void)now;
+	if (way_open && way_n > 0) {
+		unsigned k = way_n < 128u ? way_n : 128u;
+
+		if (k > sizeof(out_b) - 1u - out_n)
+			k = sizeof(out_b) - 1u - out_n;
+		memcpy(out_b + out_n, way, k);
+		out_n += k;
+		out_b[out_n] = 0;
+		memmove(way, way + k, way_n - k);
+		way_n -= k;
+	}
+	return 5;
+}
+
+static void feed(const char *s)
+{
+	unsigned n = (unsigned)strlen(s);
+
+	memcpy(in_b + in_n, s, n);
+	in_n += n;
+}
+
+static void feed_n(const char *s, unsigned n)
+{
+	memcpy(in_b + in_n, s, n);
+	in_n += n;
+}
+
+static void clear(void)
+{
+	out_n = 0;
+	out_b[0] = 0;
+}
+
+static int count(const char *what)
+{
+	int k = 0;
+
+	for (const char *p = out_b; (p = strstr(p, what)) != NULL; p++)
+		k++;
+	return k;
+}
+
+static int ends(const char *what)
+{
+	size_t n = strlen(what);
+
+	return out_n >= n && memcmp(out_b + out_n - n, what, n) == 0;
+}
+
+static int running(const char *name)
+{
+	for (unsigned i = 0; i < task_table_max; i++)
+		if (task_table[i].state != TASK_UNUSED && strcmp(task_table[i].info.name, name) == 0)
+			return 1;
+	return 0;
+}
+
+/* ---- the stages ---- */
+
+static int stage;
+static uint64_t t0;
+static size_t heap0;
+static char line[300];
+
+#define LATER(ms) \
+	do { \
+		stage++; \
+		return (ms); \
+	} while (0)
+
+static int checks_task(void *arg, uint64_t now)
+{
+	(void)arg, (void)now;
+	switch (stage) {
+	case 0:
+		CHECK(vfs_node_create("sh", true, NULL, &sh) >= 0);
+		CHECK(system("shell < /dev/sh > /dev/sh") == 0);
+		task_create("port", port_task, NULL);
+		/* no `passwd`: the built-in default */
+		feed("123456\n");
+		LATER(100);
+	case 1:
+		CHECK(strcmp(out_b, "/$ ") == 0);
+		/* 4: a line over 127 characters is refused whole; the line after it runs */
+		clear();
+		strcpy(line, "echo ");
+		memset(line + 5, 'A', 195);
+		strcpy(line + 200, "\necho ok1\n");
+		feed(line);
+		LATER(200);
+	case 2:
+		CHECK(count("line too long\n") == 1 && strchr(out_b, 'A') == NULL);
+		CHECK(strstr(out_b, "ok1\n") != NULL);
+		/* 127 characters run; 128 do not */
+		clear();
+		strcpy(line, "echo ");
+		memset(line + 5, 'B', 122);
+		strcpy(line + 127, "\n");
+		feed(line);
+		strcpy(line, "echo ");
+		memset(line + 5, 'C', 123);
+		strcpy(line + 128, "\necho ok2\n");
+		feed(line);
+		LATER(200);
+	case 3:
+		CHECK(count("BBBBBBBBBB") >= 1 && strchr(out_b, 'C') == NULL);
+		CHECK(count("line too long\n") == 1 && strstr(out_b, "ok2\n") != NULL && ends("$ "));
+		/* the same in pieces, and one with no end at all (the input stops) */
+		clear();
+		memset(line, 'D', 100);
+		feed_n(line, 100);
+		LATER(30);
+	case 4:
+		feed_n(line, 100);
+		LATER(30);
+	case 5:
+		feed("DDD\necho ok3\n");
+		LATER(100);
+	case 6:
+		CHECK(count("line too long\n") == 1 && strchr(out_b, 'D') == NULL && strstr(out_b, "ok3\n"));
+		clear();
+		memset(line, 'E', 200);
+		feed_n(line, 200);
+		LATER(300);
+	case 7:
+		CHECK(strcmp(out_b, "line too long\n/$ ") == 0);
+
+		/* 3: top -d stopped by Q alone on its line, a clean line before the prompt */
+		heap0 = alloc_free_size();
+		clear();
+		feed("top -d 1\n");
+		LATER(1500);
+	case 8:
+		CHECK(running("top") && count("\x1b[J") >= 1);
+		feed("Q\n");
+		LATER(100);
+	case 9:
+		CHECK(!running("top") && ends("\n/$ ") && alloc_free_size() == heap0);
+		/* by Ctrl-C */
+		feed("top -d 1\n");
+		LATER(1200);
+	case 10:
+		CHECK(running("top"));
+		clear();
+		feed("\x03");
+		LATER(100);
+	case 11:
+		CHECK(!running("top") && ends("\n/$ "));
+		/* by any whole line, which runs after it (drn-sh's blank line of a new session) */
+		feed("top -d 1\n");
+		LATER(1200);
+	case 12:
+		clear();
+		feed("echo back\n");
+		LATER(100);
+	case 13:
+		CHECK(!running("top") && strstr(out_b, "back\n") && ends("$ "));
+		/* the session ends: `logout` stops it and locks the shell */
+		feed("top -d 1\n");
+		LATER(1200);
+	case 14:
+		feed("logout\n");
+		LATER(100);
+	case 15:
+		CHECK(!running("top"));
+		clear();
+		feed("echo locked\n");
+		LATER(2500);
+	case 16:
+		CHECK(strstr(out_b, "Password:\n") && !strstr(out_b, "locked\n"));
+		feed("123456\n");
+		LATER(100);
+	case 17:
+		/* a new party (netsh: another sender, or 10 min idle) while top runs: it stops, the old
+		   party's bytes go, the new one's line is its password, no more top output */
+		feed("top -d 1\n");
+		LATER(1200);
+	case 18:
+		way_open = 0; /* the old party went away: the way fills */
+		feed("x"); /* the old party's half line */
+		LATER(2000);
+	case 19:
+		CHECK(running("top"));
+		way_open = 1;
+		LATER(200);
+	case 20:
+		clear();
+		peer_next = 1;
+		feed("123456\necho new\n");
+		LATER(300);
+	case 21:
+		CHECK(!running("top") && strstr(out_b, "new\n") != NULL && strstr(out_b, "Password:") == NULL);
+		t0 = (uint64_t)count("\x1b[J");
+		LATER(2500);
+	case 22:
+		CHECK((uint64_t)count("\x1b[J") == t0 && alloc_free_size() == heap0);
+		/* a new party with a wrong word: locked, top gone */
+		feed("top -d 1\n");
+		LATER(1200);
+	case 23:
+		clear();
+		peer_next = 1;
+		feed("guess\necho no\n");
+		LATER(300);
+	case 24:
+		CHECK(!running("top") && strstr(out_b, "Password:\n") && !strstr(out_b, "no\n"));
+		LATER(2500);
+	case 25:
+		feed("123456\n");
+		LATER(100);
+	case 26:
+		/* the way full, the shell's buffer full of a waiting party's lines: Ctrl-C still stops it */
+		feed("top -d 1\n");
+		LATER(1200);
+	case 27:
+		way_open = 0;
+		LATER(1500);
+	case 28:
+		for (int i = 0; i < 40; i++)
+			feed("abcdefghi");
+		feed("\x03");
+		LATER(700);
+	case 29:
+		CHECK(!running("top"));
+		way_open = 1;
+		clear();
+		feed("\necho alive\n");
+		LATER(300);
+	case 30:
+		CHECK(strstr(out_b, "alive\n") != NULL && ends("$ "));
+		CHECK(alloc_free_size() == heap0);
+		fprintf(stderr, "netsh: %d checks, %d failed\n", checks, fails);
+		exit(fails ? 1 : 0);
+	}
+	return 100;
+}
+
+int main(void)
+{
+	task_initialize(fake_clock);
+	CHECK(vfs_initialize() == 0);
+	shell_initialize();
+	vfs_bin_initialize();
+	task_create("checks", checks_task, NULL);
+	tasks_start();
+	return 1;
+}

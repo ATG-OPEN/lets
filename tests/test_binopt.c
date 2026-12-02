@@ -106,6 +106,23 @@ static int word(const char *w)
 	return 0;
 }
 
+/* a file of rc lines longer than RAM files hold: a node read from its handle's position */
+static char rc_text[400];
+
+static int rc_read(void *args, void *buf, unsigned int n)
+{
+	unsigned int *at = vfs_position();
+	unsigned int left = (unsigned int)strlen(rc_text) - *at;
+
+	(void)args;
+	n = n < left ? n : left;
+	memcpy(buf, rc_text + *at, n);
+	*at += n;
+	return (int)n;
+}
+
+static const vfs_handler_t rc_node = {.read_handler = rc_read};
+
 int main(void)
 {
 	char b[8];
@@ -150,6 +167,14 @@ int main(void)
 	CHECK(strcmp(out, "done\n") == 0);
 	/* a missing file: -1, nothing run (an rc line `rc /cfg/passwd` and the rc goes on) */
 	CHECK(system("rc /tmp/none") == -1 && system("rc") == -1 && system("rc a b") == -1);
+
+	/* a line over RC_LINE_MAX - 1: not run cut (its rest would be a command), the next one runs */
+	strcpy(rc_text, "app1 ");
+	memset(rc_text + 5, 'x', 200);
+	strcpy(rc_text + 205, " ; lcmd\napp1 y\n");
+	CHECK(vfs_node_create("rclong", false, NULL, &rc_node) >= 0);
+	runs_app = runs_lets = 0;
+	CHECK(system("rc /dev/rclong") == 1 && runs_app == 2 && runs_lets == 0);
 
 	fprintf(stderr, "bin/opt: %d checks, %d failed\n", checks, fails);
 	return fails ? 1 : 0;

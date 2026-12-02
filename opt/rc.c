@@ -5,6 +5,7 @@
 #include "rc.h"
 
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,8 @@ int rc_command(void *args, int argc, char *argv[])
 {
 	static char line[RC_LINE_MAX]; /* static: system() runs with this frame on the stack */
 	char path[32];
-	int fd, k = 0, r, n = 0;
+	int fd, k = 0, r, n = 0, at = 1;
+	bool cut = false; /* the line is longer than line[]: refused, not run cut */
 	char c;
 
 	(void)args;
@@ -33,14 +35,20 @@ int rc_command(void *args, int argc, char *argv[])
 		if (r == 1 && c != '\n' && c != '\r') {
 			if (k < (int)sizeof(line) - 1)
 				line[k++] = c;
+			else
+				cut = true;
 			continue;
 		}
 		line[k] = 0;
-		if (k > 0 && line[0] != '#') {
+		if (cut && line[0] != '#') {
+			printf("rc: %s line %d too long\n", path, at);
+		} else if (k > 0 && line[0] != '#') {
 			system(line);
 			n++;
 		}
+		at += (c == '\n' && r == 1) ? 1 : 0;
 		k = 0;
+		cut = false;
 		if (r == 0)
 			break;
 	}

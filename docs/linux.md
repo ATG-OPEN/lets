@@ -47,7 +47,7 @@ Each difference is marked:
 | `#!` picks the interpreter | One interpreter per board | keep |
 | A script needs `+x` | Any file in `/home` runs | keep |
 | Left / Right edit the line | Ignored. Up / Down keep 2 lines | keep |
-| Long lines | Cut at 127 characters and 16 words, with no message | fix |
+| Long lines | A shell line over 127 characters is refused whole (`line too long`, nothing of it runs; `rc FILE` the same); 16 words | done |
 
 ## Files and handles
 

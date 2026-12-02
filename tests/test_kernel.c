@@ -522,6 +522,20 @@ static int checks(void *args, uint64_t t)
 		CHECK(strstr(sink, "s3cret") == NULL && strstr(sink, "Password: \r\n> ") != NULL);
 		type("probe j\r");
 		CHECK(probes == 6 && strcmp(last_arg, "j") == 0);
+		/* a typed line over 127 characters: refused at Enter, not run cut */
+		{
+			char longl[200];
+
+			strcpy(longl, "probe ");
+			memset(longl + 6, 'k', 150);
+			strcpy(longl + 156, "\r");
+			sink_len = 0;
+			sink[0] = '\0';
+			type(longl);
+			CHECK(probes == 6 && strstr(sink, "line too long") != NULL);
+			type("probe l\r");
+			CHECK(probes == 7 && strcmp(last_arg, "l") == 0);
+		}
 		CHECK(system("passwd") == -1 && system("passwd -") == 0);
 		CHECK(system("std sink") == 0);
 		step = 2;

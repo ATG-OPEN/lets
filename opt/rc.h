@@ -4,7 +4,7 @@
 /**
  * @file rc.h
  * @brief `rc FILE`: FILE's lines as startup lines, each through system() ('#' lines and empty
- * ones skipped; at most RC_LINE_MAX - 1 bytes a line, the rest of a longer line cut off). For the
+ * ones skipped; at most RC_LINE_MAX - 1 bytes a line: a longer one is not run, "rc: FILE line N too long"). For the
  * parts of a board's startup that live in another file system (`rc /cfg/NAME`) and for optional
  * files: a missing FILE prints "rc: no FILE" and returns -1, and the startup goes on.
  *
