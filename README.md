@@ -20,8 +20,9 @@ board can be configured, tested and driven over a serial line without reflashing
   Tab completion and history (use `screen`, PuTTY, ...); `std ttyS1` gives a program whole
   command lines and plain replies. Every shell asks for a password on its input (once per
   stream, again for a new peer on a port). **The built-in default is `123456`, known to
-  everyone: set your own with `passwd WORD` in the startup script** (`passwd -` switches it
-  off; `SHELL_PASSWORD_DEFAULT` sets the default at build time). `logout` locks a shell again.
+  everyone: set your own with `passwd WORD` in the startup script** (`passwd -` restores the
+  default: the password is never switched off; `SHELL_PASSWORD_DEFAULT` sets the default at
+  build time, never empty). `logout` locks a shell again.
   A shell opened straight on a stream many parties reach stays logged in for whoever comes
   next: a program in front of it calls `vfs_peer_new()` when the party changes (shell.h).
 - **The C library, provided by vfs**: `open`, `read`, `write`, `close`, `lseek`,

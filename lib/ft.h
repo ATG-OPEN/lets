@@ -11,7 +11,9 @@
  * (160) bytes. Files under the free directory are read, written and deleted without a password;
  * everything else (also LIST, READ and STAT) needs LOGIN: CHALLENGE gives a 16-byte nonce, LOGIN
  * sends HMAC-SHA256(key = the password, message = the nonce). The password itself is the node's
- * (on LETS: the shell's, `passwd`) and is reached only through ft_ops_t.mac.
+ * (on LETS: the shell's, `passwd`) and is reached only through ft_ops_t.mac. A node is never
+ * open: without a password to check (mac answers 1) LOGIN fails and only the free directory is
+ * reachable.
  *
  * A file is written to a temporary file next to it, `~XXXXXXXX.ft` (8 hex digits of the CRC-32
  * of the target path, its size and its CRC: a resume finds it by name), and replaces the target
@@ -119,7 +121,8 @@ typedef struct {
 	/**
 	 * HMAC-SHA256(key = the node's password, @p msg of @p n bytes) into @p mac (FT_MAC_SIZE).
 	 * @p msg NULL: only tells whether there is a password. @return 0 done (there is a password),
-	 * 1 the node has no password (everything is open, as its shell is), -1 an error.
+	 * 1 the node has no password, -1 an error. Anything but 0: LOGIN answers 7 (I/O) and only
+	 * the free directory is reachable. A node without a password is never open.
 	 */
 	int (*mac)(void *ctx, const uint8_t *msg, unsigned int n, uint8_t *mac);
 	/** Fills @p buf with @p n bytes that differ every call (the chip's id, timer bits...). */

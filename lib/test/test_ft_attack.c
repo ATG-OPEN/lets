@@ -806,10 +806,13 @@ static void t_protected(void)
 	h = a[2];
 	CHECK(write_(h, 154, d + 154, 146) == FT_OK && close_(h) == FT_OK && file_is("/boot/x", d, 300));
 
-	/* the node has no password: everything open, as its shell (owner question) */
+	/* the node has no password (mac answers 1): never open (owner 2026-12-02), outside the
+	   free directory refused, LOGIN answers 7 whatever it sends */
 	fresh();
 	pw = NULL;
-	CHECK(stat_("/boot/rc") == FT_OK);
+	CHECK(stat_("/boot/rc") == FT_REFUSED);
+	CHECK(login("") == FT_IO && login("Pa55-word") == FT_IO && stat_("/boot/rc") == FT_REFUSED);
+	CHECK(stat_("/cfg/user/a") == FT_OK);
 	pw = "Pa55-word";
 }
 

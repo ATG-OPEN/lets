@@ -63,14 +63,14 @@ void shell_wait_key(task_t *t, char key);
 
 /**
  * @brief The `passwd` command: passwd WORD, in the startup script, locks every shell
- *        until WORD is given on its input; `passwd -` switches the password off. A WORD
+ *        until WORD is given on its input; `passwd -` restores the built-in default (the
+ *        password is never switched off: there is no run time way to an open shell). A WORD
  *        starting with '-' (`passwd -h`) or an empty one prints the usage and changes nothing.
  *
  * **A default is built in: SHELL_PASSWORD_DEFAULT, "123456".** It is known to everyone:
  * set your own with `passwd WORD` in the startup script (or build with
  * -DSHELL_PASSWORD_DEFAULT=\"...\"). Without a `passwd` line every shell asks for the
- * default. -DSHELL_PASSWORD_DEFAULT=\"\" builds without a default (no password until
- * `passwd WORD`).
+ * default. The default cannot be empty (an empty one does not build).
  *
  * A shell asks once per input stream (a tty: once after power-up), and again when its
  * input moves (`std`) or the input's driver signals a new peer (vfs_peer_new(), e.g. a
@@ -97,9 +97,9 @@ int shell_passwd(void *args, int argc, char *argv[]);
  * the word also as a prepared HMAC key (64 B of RAM; the word itself is not kept).
  *
  * @param msg NULL: only tells whether there is a password.
- * @return 0 done; 1 no password (`passwd -`, an empty default, -DSHELL_NO_PASSWORD: the shell is
- *         open, so is the program); -1 there is a password but the shell was built without
- *         SHELL_PASSWORD_HMAC (nothing can be checked: refuse).
+ * @return 0 done (there is always a password: the default until `passwd WORD`); 1 the shell
+ *         was built with -DSHELL_NO_PASSWORD (nothing to check: refuse); -1 the shell was built
+ *         without SHELL_PASSWORD_HMAC (nothing can be checked: refuse).
  */
 int shell_password_mac(const void *msg, unsigned int n, uint8_t *mac);
 

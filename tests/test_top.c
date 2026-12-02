@@ -98,12 +98,11 @@ static int checks_task(void *arg, uint64_t now)
 	switch (stage) {
 	case 0:
 		CHECK(vfs_node_create("lin", false, NULL, &lin) >= 0 && vfs_node_create("lout", false, NULL, &lout) >= 0);
-		CHECK(system("passwd -") == 0);
 		CHECK(system("shell < /dev/lin > /dev/lout") == 0);
 		CHECK(system("top -d 0") == -1 && system("top -d 61") == -1 && system("top -x 1") == -1 &&
 		      system("top -d") == -1);
 		heap0 = alloc_free_size();
-		feed("top -d 1\n", 9);
+		feed("123456\ntop -d 1\n", 16); /* the default shell password first (never off) */
 		t0 = fake_us;
 		stage = 1;
 		return 100;

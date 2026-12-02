@@ -579,7 +579,7 @@ static void test_tree(void)
 	CHECK(vfs_initialize() == 0);
 	shell_initialize();
 	CHECK(vfs_bin_initialize() == 0);
-	CHECK(system("passwd -") == 0); /* no shell password here: the default would ask for 123456 */
+	/* the shell password is the default (123456), never off: a terminal below logs in with it */
 
 	/* a plain node is in /dev and found by its bare name from anywhere */
 	CHECK(vfs_node_create("ttyS1", false, NULL, &sink_node) >= 0);
@@ -730,7 +730,9 @@ static void test_tree(void)
 	/* Tab on a terminal follows the tree */
 	CHECK(vfs_node_create("term", false, NULL, &term_node) > 2);
 	CHECK(system("std -t term") == 0);
-	CHECK(strcmp(type("pro\t"), "/$ probe ") == 0);	     /* a command; the prompt is the directory */
+	/* the password first; the prompt is the directory */
+	CHECK(strcmp(type("123456\r"), "Password: \r\n/$ ") == 0);
+	CHECK(strcmp(type("pro\t"), "probe ") == 0); /* a command */
 	CHECK(strcmp(type("/opt/to\t"), "/opt/tool ") == 0); /* a command by path */
 	CHECK(strcmp(type("ls /tm\t"), "ls /tmp/") == 0);    /* a directory gets a '/' */
 	CHECK(strcmp(type("ls /dev/tt\t"), "ls /dev/ttyS1 ") == 0);
@@ -1154,7 +1156,7 @@ static void test_tree(void)
 	CHECK(system("cd") == 0 && vfs_dir_path(vfs_cwd(), buf, sizeof(buf)) == 0);
 	CHECK(strcmp(buf, "/home") == 0);
 	CHECK(system("std -t term") == 0);
-	CHECK(strstr(type("\r"), "~$ ") != NULL);
+	CHECK(strstr(type("123456\r"), "~$ ") != NULL); /* a new input: the password again */
 	CHECK(system("std ttyS1") == 0);
 	vfs_interpreter_set(NULL);
 }

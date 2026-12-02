@@ -44,7 +44,10 @@ The shell keeps only a 32-bit hash of the word for itself, which cannot make an 
 shell with **`-DSHELL_PASSWORD_HMAC=1`** (and add `lib/sha256.c`): it then also keeps the word as a
 prepared HMAC key (`hmac_sha256_key_t`: the two SHA-256 states after the pads, 64 B; the word itself
 is not kept). Without it, LOGIN answers 7 (I/O error) and only the free directory is reachable.
-With no password at all (`passwd -`) the node is open, as its shell is: everything is allowed.
+A node is never open (owner decision 2026-12-02): `passwd -` restores the shell's default, it
+does not switch the password off. When there is no password to check (a shell built with
+`-DSHELL_NO_PASSWORD`, or `ft_ops_t.mac` answering 1) LOGIN answers 7 like without
+`SHELL_PASSWORD_HMAC`, and outside the free directory everything stays refused.
 
 The nonce: SHA-256 of a counter, the clock, the peer, the previous nonce and noise from the program
 (both clocks to the nanosecond, a stack address, the chip's id `get_unique_id()` on a PIC24). A
@@ -147,7 +150,8 @@ build (about 5 KB left). Stack: about 400 B at the deepest (LOGIN: HMAC; OPEN: t
   pieces of every size.
 - `lib/test/test_ft.c`: the protocol on a file system in memory: paths ('..', `//`, `/./`, length),
   IDENTIFY, `FF` errors, LOGIN good / wrong / replayed / expired / another peer's nonce, LOGOUT,
-  another peer, 10 min idle, clock wrap, no password, the free directory and F2, STAT, LIST paging
+  another peer, 10 min idle, clock wrap, no password (never open: LOGIN 7, refused outside the free
+  directory), the free directory and F2, STAT, LIST paging
   and long names, READ, OPEN / WRITE / repeated WRITE / bad offset / CLOSE good and bad CRC, resume
   after a reset, a left temporary file too big, rename failing, no space, busy second OPEN, DELETE,
   handles, a name longer than `name_max` refused at OPEN, 160-byte answers under random requests.
@@ -160,7 +164,8 @@ build (about 5 KB left). Stack: about 400 B at the deepest (LOGIN: HMAC; OPEN: t
   sender; another sender ends the login; a full way drops the answer once, no loop): LOGIN with the
   shell's `passwd`, `/boot/rc` replaced, READ, LIST, a resume after the program and the file system
   are started again, a bad CRC, DELETE, LOGOUT, no CHALLENGE for 2 s after a wrong LOGIN, a
-  missing free directory said at start. `build/test_ft_nohmac`: the shell without
+  missing free directory said at start, `passwd -` after `passwd pw123`: the default again (the old
+  word refused, still nothing outside the free directory without LOGIN). `build/test_ft_nohmac`: the shell without
   `SHELL_PASSWORD_HMAC`.
 - `tests/test_ft_attack.c` (the independent tester): the program on tfs: a 70 KB put with byte8
   garbage, empty files, overwrite, a 27-character name refused at OPEN (0x204, no temporary file),

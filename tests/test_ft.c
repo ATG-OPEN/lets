@@ -549,6 +549,26 @@ static void default_password(void)
 	remove("/cfg/x");
 }
 
+/* `passwd -` after `passwd pw123`: the built-in default again, never no password (owner
+   2026-12-02): outside the free directory still needs LOGIN, now with the default */
+static void default_again(void)
+{
+	CHECK(system("passwd -") == 0);
+	drn = 1;
+	ft_start("ft -f /user /drn/224");
+	CHECK(st("/user") == FT_OK && st("/boot/rc") == FT_REFUSED);
+#ifndef TEST_NO_HMAC
+	fake_us += (uint64_t)FT_LOGIN_DELAY_MS * 1000u;
+	CHECK(login("pw123") == FT_REFUSED && st("/boot/rc") == FT_REFUSED);
+	fake_us += (uint64_t)FT_LOGIN_DELAY_MS * 1000u;
+	CHECK(login(SHELL_PASSWORD_DEFAULT_TEST) == FT_OK && st("/boot/rc") == FT_OK);
+	begin(FT_LOGOUT);
+	CHECK(rq() == FT_OK && st("/boot/rc") == FT_REFUSED);
+#else
+	CHECK(login(SHELL_PASSWORD_DEFAULT_TEST) == FT_IO && st("/boot/rc") == FT_REFUSED);
+#endif
+}
+
 static uint8_t boot_mem[16384], cfg_mem[8192], user_mem[16384];
 static ramdisk_t boot0, cfg0, user0;
 
@@ -586,6 +606,7 @@ int main(void)
 	session("ttyF");
 	drn = 1;
 	session("/drn/224");
+	default_again();
 
 	if (fails) {
 		fprintf(stderr, "ft program: FAILED\n");

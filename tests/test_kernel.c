@@ -393,7 +393,9 @@ static int checks(void *args, uint64_t t)
 		queue_put(&qd, "123456\nprobe d\n");
 		shell_loop(NULL, 0);
 		CHECK(probes == 1);
-		CHECK(system("passwd -") == 0); /* off: the tests below run without one */
+		/* `passwd -` is the default again, never off (owner 2026-12-02): every new input below
+		   logs in with 123456 */
+		CHECK(system("passwd -") == 0);
 		sink_len = 0;
 		sink[0] = '\0';
 		CHECK(system("std sink") == 0);
@@ -458,7 +460,9 @@ static int checks(void *args, uint64_t t)
 		queue_put(&qa, "probe x y\n");
 		shell_loop(NULL, 0);
 		CHECK(probes == 3 && qa.head == 0); /* not read */
-		queue_put(&qb, "probe h i\n");
+		/* a new input: the password first; logout after, so the grant does not pass on to the
+		   next input that gets the same handle number */
+		queue_put(&qb, "123456\nprobe h i\nlogout\n");
 		shell_loop(NULL, 0);
 		CHECK(probes == 4 && strcmp(last_arg, "h") == 0);
 		CHECK(system("std sink") == 0);
@@ -536,7 +540,16 @@ static int checks(void *args, uint64_t t)
 			type("probe l\r");
 			CHECK(probes == 7 && strcmp(last_arg, "l") == 0);
 		}
+		/* `passwd -`: the built-in default again, never no password (owner 2026-12-02) */
 		CHECK(system("passwd") == -1 && system("passwd -") == 0);
+		CHECK(system("std qa") == 0);
+		queue_put(&qa, "probe m\n");
+		CHECK(shell_loop(NULL, 0) == 2000 && probes == 7); /* still asked */
+		queue_put(&qa, "s3cret\nprobe m\n");
+		CHECK(shell_loop(NULL, 0) == 2000 && probes == 7); /* the old word: refused */
+		queue_put(&qa, "123456\nprobe m\n");
+		shell_loop(NULL, 0);
+		CHECK(probes == 8 && strcmp(last_arg, "m") == 0);
 		CHECK(system("std sink") == 0);
 		step = 2;
 		return 0;
@@ -647,17 +660,18 @@ static int checks(void *args, uint64_t t)
 		CHECK(system("shell") == -1 && system("shell -x < term") == -1);
 		sink_len = 0;
 		sink[0] = '\0';
-		keys = "echo mine\r";
+		keys = "123456\recho mine\r"; /* the default password first */
 		CHECK(system("shell -t < term > term") == 0);
 		step = 4;
 		return 0;
 	}
 	if (step == 4) {
-		if (strstr(sink, "mine\r\nmine\r\n") == NULL && step_waits++ < 1000) {
+		if (strstr(sink, "\r\nmine\r\n") == NULL && step_waits++ < 1000) {
 			return 1;
 		}
 
-		CHECK(strstr(sink, "echo mine\r\nmine\r\n") != NULL); /* an echo, then "\r\n" */
+		/* an echo, then "\r\n" (top, left from before, may write between the two) */
+		CHECK(strstr(sink, "Password: \r\n/$ echo mine") != NULL && strstr(sink, "\r\nmine\r\n") != NULL);
 
 		/* a redirect from inside it, and it stops itself */
 		keys = "echo in file > f\rkill shell\r";
@@ -712,13 +726,13 @@ static int checks(void *args, uint64_t t)
 		/* on a link, lines: two in one read, one in two reads, one with no end */
 		sink_len = 0;
 		sink[0] = '\0';
-		keys = "echo one\necho two\necho th";
+		keys = "123456\necho one\necho two\necho th"; /* the password: a prompt when taken */
 		CHECK(system("shell < term > term") == 0);
 		step = 7;
 		return 30;
 	}
 	if (step == 7) {
-		CHECK(strcmp(sink, "one\n/$ two\n/$ ") == 0); /* a prompt after each command */
+		CHECK(strcmp(sink, "/$ one\n/$ two\n/$ ") == 0); /* a prompt after each command */
 		keys = "ree\necho no end";
 		step = 8;
 		return 30;
@@ -728,7 +742,7 @@ static int checks(void *args, uint64_t t)
 			return 1;
 		}
 
-		CHECK(strcmp(sink, "one\n/$ two\n/$ three\n/$ no end\n/$ ") == 0);
+		CHECK(strcmp(sink, "/$ one\n/$ two\n/$ three\n/$ no end\n/$ ") == 0);
 		CHECK(system("kill shell") == 0);
 
 		/* each task has its own working directory, and gets its creator's */
@@ -833,19 +847,23 @@ static int checks(void *args, uint64_t t)
 		/* typed on a terminal: the shell waits for top, its prompt comes after the last line */
 		sink_len = 0;
 		sink[0] = '\0';
-		keys = "";
+		keys = "123456\r"; /* the default password */
 		CHECK(system("shell -t < term > term") == 0);
 		step = 11;
 		step_waits = 0;
 		return 30;
 	}
 	if (step == 11) {
-		/* what the shell shows before anything is typed: its prompt */
+		/* what the shell shows after the password: its prompt */
 		static char prompt[16];
 
 		if (prompt[0] == '\0') {
-			CHECK(sink_len > 0 && sink_len < sizeof(prompt));
-			strcpy(prompt, sink);
+			const char *after = strstr(sink, "Password: \r\n");
+
+			CHECK(after != NULL);
+			after = (after != NULL) ? after + 12 : sink;
+			CHECK(strlen(after) > 0 && strlen(after) < sizeof(prompt));
+			strncpy(prompt, after, sizeof(prompt) - 1);
 			keys = "top\r";
 			return 30;
 		}

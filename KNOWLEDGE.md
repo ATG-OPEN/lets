@@ -107,7 +107,9 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   waits for the script, `as FILE &` does not),
   redirection `<` `>`; commands `ls cd cat echo top kill mv touch rm cp mount df date uptime passwd
   reboot ...`; password asked once per input stream, again after `vfs_peer_new()`; default
-  `123456` (`SHELL_PASSWORD_DEFAULT`), `passwd WORD` / `passwd -` in `/boot/rc`; `logout` locks the
+  `123456` (`SHELL_PASSWORD_DEFAULT`, never empty: does not build), `passwd WORD` in `/boot/rc`,
+  `passwd -` restores the default (owner 2026-12-02: never off, no run time way to an open
+  shell / netsh / ft; only the build switch `-DSHELL_NO_PASSWORD`); `logout` locks the
   shell it is typed into again (2026-11-26). A shell straight on a shared stream stays logged in
   for the next party unless its driver calls `vfs_peer_new()`: the setup's choice.
   **Link mode prints the prompt (`<cwd>$ `) after every command** (since 8131f4a): programs on the
@@ -165,7 +167,7 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   (stat, entry, read, write-at-end, remove, rename, mac, noise). LOGIN = CHALLENGE + HMAC-SHA256(the
   shell's password, nonce) through `shell_password_mac()` (shell built with
   `-DSHELL_PASSWORD_HMAC=1`, +64 B RAM; without it LOGIN answers 7). F2: LIST/READ/STAT outside
-  the free dir need LOGIN. Temp `DIR/~XXXXXXXX.ft`, one write per WRITE (open/close: resumable),
+  the free dir need LOGIN, always: no password to check (mac 1) = LOGIN 7, never open. Temp `DIR/~XXXXXXXX.ft`, one write per WRITE (open/close: resumable),
   CLOSE CRC-32 then `rename()`. ~8.9 KB flash (not GP202), ~640 B heap (+270 B on a tty).
 - **Table sizes are not build flags** (owner 2026-11-27, "LETS must be universal"): the project's
   main.c defines the tables and heap once, `LETS_STORAGE(tasks, nodes, fds, dirs, blocks, heap)`
@@ -319,6 +321,12 @@ Other:
   `tools/xc16-install.sh` (include/lets/posix.h has LETS_IOC_TASK); pic24m-universal +2.4 KB flash,
   +70 B RAM. ft with only the default password: refused without / with a wrong LOGIN (test_ft);
   `passwd -` still switches the password OFF (ft and netsh open): owner decision open.
+  Decided the same day: `passwd -` restores the default (`123456`), never off; ft outside the free
+  dir always needs LOGIN (`ft_ops_t.mac` 1 = LOGIN 7, not open); an empty
+  `SHELL_PASSWORD_DEFAULT` does not build. Tests log in with `123456` instead of `passwd -`.
+  Weak spot seen while at it: `shell->granted` is the input's handle number, so a shell moved
+  twice by `system("std ...")` with no poll between can land on a new stream with the old
+  handle number and keep the grant (typed `std` and a new peer clear it). Not changed.
 
 - 2026-12-02 (core-20261202, tester finding): ArgScript floats exact between lines (`as_ftoa()`:
   7, 8 or 9 digits, then `%.8e`) and `args_float()` rounded once (u64 mantissa, 64-bit division);

@@ -37,7 +37,8 @@
  *
  * Password: a shell runs nothing on its input until the password is given there. Built in is
  * SHELL_PASSWORD_DEFAULT ("123456", a known default: change it with `passwd WORD` in the
- * startup script; `passwd -` switches it off; -DSHELL_PASSWORD_DEFAULT=\"\" builds without). It is asked once per input stream (a tty: once after power-up), and again
+ * startup script; `passwd -` restores the default; it cannot be empty: there is no way to switch
+ * the password off at run time). It is asked once per input stream (a tty: once after power-up), and again
  * when the input moves (`std`) or its driver says a new peer is on the other end
  * (vfs_peer_new(): a packet port whose packets come from another address). A terminal shows
  * "Password: " and does not echo; a link gets "Password:" after each line it sent while locked,
@@ -81,6 +82,9 @@
 #ifndef SHELL_PASSWORD_DEFAULT
 #define SHELL_PASSWORD_DEFAULT "123456" /* known to everyone: set your own in the startup script */
 #endif
+/* the default is never empty: no build or run time state leaves the shell without a password
+   (only -DSHELL_NO_PASSWORD, which leaves the password out of the shell altogether) */
+typedef char shell_password_default_not_empty[(sizeof(SHELL_PASSWORD_DEFAULT) > 1) ? 1 : -1];
 
 #ifndef SHELL_PASSWORD_DELAY
 #define SHELL_PASSWORD_DELAY 2000 /* ms after a wrong password */
@@ -369,7 +373,7 @@ static void shell_link_keys(void)
 }
 
 #ifndef SHELL_NO_PASSWORD
-static uint32_t shell_password; /* FNV-1a of the password, 0: none */
+static uint32_t shell_password; /* FNV-1a of the password, 0: not taken yet */
 static bool shell_password_set; /* passwd ran, or the default is taken */
 static bool shell_asking;	/* the running shell is locked: its input is a password */
 static bool shell_refused;	/* a wrong password: wait before reading again */
@@ -383,24 +387,20 @@ static uint32_t shell_hash(const char *word)
 		h = (h ^ (uint8_t)*word++) * 16777619u;
 	}
 
-	return h | 1u; /* never 0, which is no password */
+	return h | 1u; /* never 0 */
 }
 
 #if SHELL_PASSWORD_HMAC
 static hmac_sha256_key_t shell_password_key; /* the word as an HMAC-SHA256 key */
 #endif
 
-/* the password from now on: @word, NULL or "" none */
+/* the password from now on: @word (never empty) */
 static void shell_password_take(const char *word)
 {
-	bool none = (word == NULL || word[0] == '\0');
-
-	shell_password = none ? 0 : shell_hash(word);
+	shell_password = shell_hash(word);
 	shell_password_set = true;
 #if SHELL_PASSWORD_HMAC
-	if (!none) {
-		hmac_sha256_key(&shell_password_key, word, strlen(word));
-	}
+	hmac_sha256_key(&shell_password_key, word, strlen(word));
 #endif
 }
 
@@ -416,11 +416,12 @@ int shell_passwd(void *args, int argc, char *argv[])
 {
 	/* an option (`passwd -h`) or an empty word is never taken as the password */
 	if (argc != 2 || argv[1][0] == '\0' || (argv[1][0] == '-' && argv[1][1] != '\0')) {
-		printf("usage: passwd WORD | passwd -   (WORD not starting with '-')\n");
+		printf("usage: passwd WORD | passwd -   (WORD not starting with '-'; - the default again)\n");
 		return -1;
 	}
 
-	shell_password_take((strcmp(argv[1], "-") == 0) ? NULL : argv[1]);
+	/* `passwd -`: the built-in default again (never off) */
+	shell_password_take((strcmp(argv[1], "-") == 0) ? SHELL_PASSWORD_DEFAULT : argv[1]);
 
 	return 0;
 }
@@ -429,9 +430,6 @@ int shell_password_mac(const void *msg, unsigned int n, uint8_t *mac)
 {
 	shell_password_default();
 
-	if (shell_password == 0) {
-		return 1;
-	}
 #if SHELL_PASSWORD_HMAC
 	if (msg != NULL) {
 		hmac_sha256_mac(&shell_password_key, msg, n, mac);
@@ -475,7 +473,7 @@ static bool shell_locked(void)
 		shell->granted = 0;
 	}
 
-	shell_asking = (shell_password != 0 && shell->granted == 0);
+	shell_asking = (shell->granted == 0);
 
 	return shell_asking;
 }
@@ -500,7 +498,7 @@ int shell_password_mac(const void *msg, unsigned int n, uint8_t *mac)
 	(void)msg;
 	(void)n;
 	(void)mac;
-	return 1; /* built without a password: open */
+	return 1; /* built without a password: nothing to check, a program refuses */
 }
 #endif
 

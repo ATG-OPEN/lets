@@ -171,7 +171,7 @@ static int ft_free(const ft_t *ft, const char *path, int self)
 /* may the peer reach @path (@write: change it)? */
 static int ft_allowed(ft_t *ft, const char *path, int write)
 {
-	return ft->logged || ft_free(ft, path, !write) || ft->ops->mac(ft->ctx, NULL, 0, NULL) == 1;
+	return ft->logged || ft_free(ft, path, !write);
 }
 
 /* a request being parsed */
@@ -278,13 +278,12 @@ static int ft_login(ft_t *ft, uint32_t now, const uint8_t *mac, uint8_t *a)
 
 	int r = ft->ops->mac(ft->ctx, ft->nonce, FT_NONCE_SIZE, want);
 
-	if (r == 1) {
-		ft->logged = 1; /* no password: open, as the shell is */
-	} else if (r == 0) {
-		ft->logged = (uint8_t)sha256_equal(want, mac, FT_MAC_SIZE);
-	} else {
+	if (r != 0) {
+		/* no password to check against (never "open"): outside the free directory nothing */
+		memset(want, 0, sizeof(want));
 		return ft_status(a, FT_IO);
 	}
+	ft->logged = (uint8_t)sha256_equal(want, mac, FT_MAC_SIZE);
 
 	memset(want, 0, sizeof(want));
 

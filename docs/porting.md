@@ -49,9 +49,11 @@ which is line buffered (128 bytes).
 once per stream (a tty once after power-up), and again when the stream's driver calls
 `vfs_peer_new()` (a packet port whose packets come from another address). The built-in default
 is `SHELL_PASSWORD_DEFAULT`, **"123456", which everyone knows**: put `passwd WORD` in the
-board's startup script. `passwd -` switches it off (for a board whose shell is driven by a
-program that does not log in); `-DSHELL_PASSWORD_DEFAULT=\"\"` builds without a default and
-`-DSHELL_NO_PASSWORD` without the password at all. It guards the shells only, and goes in clear:
+board's startup script. `passwd -` restores the default: there is no run time way to switch the
+password off (owner decision 2026-12-02), so a program that drives a shell logs in like a person
+(its first line the password). The default cannot be empty (it does not build);
+`-DSHELL_NO_PASSWORD` builds the shell without the password at all (ft then reaches only its free
+directory: it is never open). It guards the shells only, and goes in clear:
 the node `sys` (`vfs/sys.c`), or a network service that can write `/boot/rc` or `/home`, runs
 commands without it, so keep those off a link a stranger can reach.
 

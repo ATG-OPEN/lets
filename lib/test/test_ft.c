@@ -549,12 +549,15 @@ static void test_login(void)
 	now += 0x40;
 	CHECK(stat_("/boot/rc") == FT_OK);
 
-	/* no password on the node: everything is open (as its shell) */
+	/* no password on the node (mac answers 1): never open (owner 2026-12-02); LOGIN answers
+	   7 and only the free directory is reached */
 	password = NULL;
 	begin(FT_LOGOUT);
 	xfer();
-	CHECK(stat_("/boot/rc") == FT_OK);
-	CHECK(login("anything") == FT_OK);
+	CHECK(stat_("/boot/rc") == FT_REFUSED);
+	CHECK(login("anything") == FT_IO);
+	CHECK(stat_("/boot/rc") == FT_REFUSED && stat_("/cfg/user/a.txt") == FT_OK);
+	password = "secret";
 	now = 1000;
 }
 
