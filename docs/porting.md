@@ -199,6 +199,22 @@ have the same meaning but are not checked; dsPIC33CK/CH have TECS with other mea
 PIC24FJ GA0xx, PIC24E/H and dsPIC33E/F have no TECS (Timer1 runs only from Fcy, SOSC or T1CK: the
 guard would need another LPRC-clocked counter, or an external reference).
 
+## Firmware update
+
+`opt/fwup.c` (`update FILE`, `/dev/fw`, the trial and its confirmation) needs a chip with two
+program flash partitions and five functions, `fwup_hw_*()` (`opt/fwup.h`): `port/pic24/fwup.c`
+for the PIC24FJ1024GA610/GB610 family in dual partition mode. Its configuration bits:
+
+```c
+#pragma config BTMODE = DUAL        // FBOOT: two partitions (the programmer writes it: first load by PICkit)
+#pragma config BTSWP = ON           // FICD: BOOTSWP enabled, the update's swap
+#pragma config IOL1WAY = OFF        // FOSC: the swapped-in firmware maps its PPS pins again
+```
+
+and XC16 `-mpartition=2` for the compiler and the linker. Another chip stops the build at
+`port/pic24/fwup.c` until its partition sizes are checked. The flow, the image, the commands and
+the power-loss argument: [fwup.md](fwup.md).
+
 ## Limits
 
 LETS must run on 64 KB of program memory and 8 KB of RAM, and a PIC24FJ64GP202 build is the one

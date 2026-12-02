@@ -107,12 +107,17 @@ build/test_clkguard: tests/test_clkguard.c tests/pic24clk/xc.h port/pic24/clkgua
 build/test_clkguard_off: tests/test_clkguard.c tests/pic24clk/xc.h port/pic24/clkguard.c port/pic24/clkguard.h $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) $(CLKG) -DTEST_OFF tests/test_clkguard.c $(KERNEL) -lm -o $@
 
+# firmware update (opt/fwup.c) on a model of a dual partition PIC24FJ: images, /dev/fw, the
+# trial and its confirmation, a power loss in every flash operation
+build/test_fwup: tests/test_fwup.c opt/fwup.c opt/fwup.h lib/sha256.c lib/sha256.h $(VFS) | build
+	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) tests/test_fwup.c opt/fwup.c lib/sha256.c $(VFS) -o $@
+
 LIBS    = $(wildcard lib/*.c) $(wildcard opt/*.c)
 
 libs: | build
 	for f in $(LIBS); do $(CC) $(CFLAGS) $(PRELUDE) -Werror -c $$f -o build/$$(basename $$f .c).o || exit 1; done
 
-test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off libs
+test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_fwup libs
 	./build/test_kernel
 	./build/test_storage
 	./build/test_sleep
@@ -126,6 +131,7 @@ test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build
 	./build/test_tty_dpx
 	./build/test_clkguard
 	./build/test_clkguard_off
+	./build/test_fwup
 	$(CC) $(CFLAGS) $(PRELUDE) -Werror -fsyntax-only -DTTY_PORTS=2 -DTTY_DPX_AUTO=0 -Itests/pic24 port/pic24/tty.c
 	for f in $(KERNEL); do $(CC) $(CFLAGS) $(NOFS) $(PRELUDE) -Werror -fsyntax-only -DVFS_PROC=0 -DVFS_POLL=0 -DBIN_DATE=0 -DBIN_TOP=0 -DBIN_FILES=0 $$f || exit 1; done
 	$(MAKE) -C lib/test

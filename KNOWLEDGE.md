@@ -130,6 +130,18 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
 - **Build flags:** `VFS_NO_TFS`, `VFS_SYSTEM_STACK` (384 B, XC16), `SHELL_PASSWORD_DEFAULT`, `LETS_WDT` (0),
   `LETS_WDT_MS` (2000; PIC24 uses config bits), `LETS_WDT_DEFAULT_MS` (1000), `LETS_WDT_NO_TRAPS`.
 
+- **Firmware update** (`opt/fwup.c/.h`, `port/pic24/fwup.c`, owner 2026-12-02 "firmware update is a
+  LETS function"): `update FILE|/dev/fw|-s|-c|-a S|-v FILE`, `/dev/fw` = the inactive partition as a
+  file (write an image from byte 0; read gives it back). Image "LFW1": 256 B header (chip, span,
+  segments, SHA-256 over header + payload, version), payload 3 B an instruction. Flow: check ->
+  program the inactive partition (FBTSEQ erased) -> hash again from flash -> copy the carried
+  range (/cfg, /boot) -> BOOTSWP -> on trial -> after `confirm_s` (60) s or `update -c` the new
+  firmware programs its FBTSEQ = other - 1 (0xFFE first). A reset on trial boots the old one.
+  `fwup_initialize(&layout)` (info page, carried range, confirm_s). Needs `lib/sha256.c`. Docs:
+  docs/fwup.md (also: how ft must write a device node: in place, from 0, no temp/rename).
+  Host test `tests/test_fwup.c` (a model of both partitions, power loss in each of 3,556 flash
+  operations). Not run on hardware yet.
+
 ## Where things are
 
 - `kernel/` - scheduler (`task.c`), heap (`alloc.c`).
@@ -141,7 +153,8 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
 - `argscript/` - the script language. `lib/` - portable libraries.
 - `port/` - `host`, `cortex-m`, `efr32` (ZG23 linker script, flash, syscalls, watchdog), `nrf52`,
   `pic24` (`wdt.c`: watchdog / reset-cause hooks, `clkguard.c`: the clock against the LPRC).
-- `docs/` - `kernel.md`, `vfs.md`, `argscript.md`, `porting.md`, `linux.md`.
+- `opt/fwup.c` - firmware update (port-independent); `port/pic24/fwup.c` - its dual partition back end.
+- `docs/` - `kernel.md`, `vfs.md`, `argscript.md`, `porting.md`, `linux.md`, `fwup.md`.
 - `examples/host/`, `tests/` - PC demos and host tests.
 
 ## Build and test
@@ -171,6 +184,8 @@ to the project.
 - [ ] `byte8`, `args`, `vfs.h`, `task.h` are used by code outside the kernel: keep them
   backward compatible or bump and announce.
 - [ ] A new port (`port/X`): `docs/porting.md`, tests where possible; `port_wdt_*` hooks.
+- [ ] The fwup image format (`opt/fwup.h`, docs/fwup.md) and drn-boards `tools/fwimg.py` together;
+  `lib/sha256.c` came from the ft branch (24cc801, cherry-picked): merge ft first, the same commit.
 
 ## Known issues and TODO
 
@@ -217,6 +232,9 @@ Other:
 
 ## History
 
+- 2026-12-02: firmware update (`opt/fwup.c`, `port/pic24/fwup.c`, `update`, `/dev/fw`), dual
+  partition mode on the PIC24FJ1024GA610/GB610 family; lib/sha256 cherry-picked from the ft branch.
+  MPLAB simulator: no TBLRD of the inactive partition, no BOOTSWP, no DEVID (docs/fwup.md).
 - 2026-12-01: PIC24 clock guard (`port/pic24/clkguard.c`), from the bench diagnostic of drn-boards
   diag-clock-20261201 (SCU-IO 3.3 x fast after a 24 V switch-on, recovered by its reset); in the
   port, chip-level, settings by `LETS_CLKGUARD()`; the periodic check moved from a task to the
