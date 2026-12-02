@@ -114,6 +114,9 @@ build/test_pin: tests/test_pin.c $(PIN) opt/pin.h opt/gpa.h vfs/dev/spidev.h $(K
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) -DPIN_MAX=9 tests/test_pin.c $(PIN) $(KERNEL) -lm -o $@
 
 # tester 2026-12-02: attacks on send / recv / take on stream nodes, sum8 / xor8 / msg, the SPI node
+build/test_float_attack: tests/test_float_attack.c argscript/argscript.c $(KERNEL) | build
+	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) -Wno-deprecated-declarations tests/test_float_attack.c argscript/argscript.c $(KERNEL) -lm -o $@
+
 build/test_core_attack: tests/test_core_attack.c vfs/dev/spidev.c argscript/argscript.c $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_core_attack.c vfs/dev/spidev.c argscript/argscript.c $(KERNEL) -lm -o $@
 
@@ -122,7 +125,7 @@ LIBS    = $(wildcard lib/*.c) $(wildcard opt/*.c)
 libs: | build
 	for f in $(LIBS); do $(CC) $(CFLAGS) $(PRELUDE) -Werror -c $$f -o build/$$(basename $$f .c).o || exit 1; done
 
-test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_pin build/test_core_attack libs
+test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_pin build/test_core_attack build/test_float_attack libs
 	./build/test_kernel
 	./build/test_storage
 	./build/test_sleep
@@ -138,6 +141,7 @@ test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build
 	./build/test_clkguard_off
 	./build/test_pin
 	./build/test_core_attack
+	./build/test_float_attack
 	$(CC) $(CFLAGS) $(PRELUDE) -Werror -fsyntax-only -DTTY_PORTS=2 -DTTY_DPX_AUTO=0 -Itests/pic24 port/pic24/tty.c
 	for f in $(KERNEL); do $(CC) $(CFLAGS) $(NOFS) $(PRELUDE) -Werror -fsyntax-only -DVFS_PROC=0 -DVFS_POLL=0 -DBIN_DATE=0 -DBIN_TOP=0 -DBIN_FILES=0 $$f || exit 1; done
 	$(MAKE) -C lib/test
