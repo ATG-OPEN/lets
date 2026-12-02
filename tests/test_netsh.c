@@ -441,6 +441,13 @@ static int checks_task(void *arg, uint64_t now)
 		LATER(100);
 	case 42:
 		CHECK(strstr(out_b, "a&\nb\n/$ ") != NULL);
+		/* 8: `shell` typed on the session: no second, resident shell on its input */
+		clear();
+		t0 = (uint64_t)task_count();
+		feed("shell\nshell < /dev/sh > /dev/sh\n");
+		LATER(200);
+	case 43:
+		CHECK(count("shell: this input has its shell") == 2 && (uint64_t)task_count() == t0);
 		fprintf(stderr, "netsh: %d checks, %d failed\n", checks, fails);
 		exit(fails ? 1 : 0);
 	}

@@ -9,6 +9,9 @@
  *
  *   shell -t < ttyS1 > ttyS1
  *
+ * Typed into a shell, `shell` on that shell's own input (bare, or `<` of the same node) is
+ * refused: it would be a second reader of the stream, left running after the session.
+ *
  * Two modes:
  *
  * - shell, std <node>: a link to a program. Lines end with '\n' or '\r', so a
@@ -130,6 +133,7 @@ static shell_t shell_console;		   /* the one shell_initialize() starts */
 static shell_t *shell = &shell_console;	   /* the one running */
 static bool shell_console_idle;		   /* it is there, and no console yet */
 static shell_t *shell_typed;		   /* the shell whose typed line runs now, else NULL */
+static int8_t shell_typed_in;		   /* its own input (a handle, -1 the console) */
 
 /*
  * What is collected goes out. A stream that takes part or nothing now (a full way: netsh's write
@@ -548,6 +552,7 @@ static void shell_run(char *line)
 		}
 
 		shell_typed = shell_background(command) ? NULL : shell;
+		shell_typed_in = task_streams()->in; /* before system()'s `<` */
 		system(command);
 		shell_typed = shell;
 	}
@@ -1192,6 +1197,18 @@ int shell_start(void *args, int argc, char *argv[])
 	if (argc > 2 || (argc == 2 && !terminal) || task_streams()->in < 0) {
 		printf("usage: shell [-t] < in > out\n");
 		return -1;
+	}
+
+	/* typed into a shell, on that shell's own input (bare `shell` on netsh, or `< /dev/sh250` of
+	   it): a second reader of one stream, resident after the session; refused */
+	if (shell_typed != NULL) {
+		int in = task_streams()->in;
+		vfs_node_t *n = vfs_fd_node(in);
+
+		if (in == shell_typed_in || (n != NULL && n == vfs_fd_node(shell_typed_in))) {
+			printf("shell: this input has its shell (shell [-t] < OTHER > OTHER)\n");
+			return -1;
+		}
 	}
 
 	shell_t *s = &shell_console;
