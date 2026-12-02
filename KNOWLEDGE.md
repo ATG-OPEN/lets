@@ -309,6 +309,17 @@ Other:
 
 ## History
 
+- 2026-12-02 (universal-20261202, board findings on a PIC24 SCU-IO over netsh): `passwd -h` refused;
+  shell lines over 127 characters refused whole (also `rc`); top -d / waited tasks stop on q/Q, a
+  line, `logout` and a new party (no flood of the next login), a clean line before the prompt; the
+  shell keeps a prompt a full way did not take, `pin` lists through lines.h, RAM files fill then
+  refuse; `kill` of a script closes its port (`LETS_IOC_TASK`); `as FILE` typed runs in the
+  foreground, ` &` backgrounds any command; `shell` on its own shell's input refused; one plain node
+  a name; script errors name the script. tests/test_netsh.c (a netsh model). XC16: re-run
+  `tools/xc16-install.sh` (include/lets/posix.h has LETS_IOC_TASK); pic24m-universal +2.4 KB flash,
+  +70 B RAM. ft with only the default password: refused without / with a wrong LOGIN (test_ft);
+  `passwd -` still switches the password OFF (ft and netsh open): owner decision open.
+
 - 2026-12-02 (core-20261202, tester finding): ArgScript floats exact between lines (`as_ftoa()`:
   7, 8 or 9 digits, then `%.8e`) and `args_float()` rounded once (u64 mantissa, 64-bit division);
   the camera's zoom / beam scripts now give exp.c's positions for every float input (host check of
