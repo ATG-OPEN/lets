@@ -164,7 +164,7 @@ What keeps the kernel's headers, and why:
   is the kernel's command registry, not a program.
 - `bin/shell.c`: the login and init of LETS (`task_streams()`, `vfs_stream()`, `vfs_peer_changed()`,
   the node table for Tab completion): it is what runs programs.
-- `opt/` (`gpa`, `tty`) and `port/`: drivers below the POSIX line; they create nodes and handle
+- `opt/` (`pin`, `tty`) and `port/`: drivers below the POSIX line; they create nodes and handle
   interrupts with `vfs/vfs.h` and `kernel/task.h`, as Linux drivers use the kernel's headers.
 - Board code (`main.c`, board files): it registers nodes, programs and file systems (`vfs/vfs.h`).
 

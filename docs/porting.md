@@ -199,6 +199,67 @@ have the same meaning but are not checked; dsPIC33CK/CH have TECS with other mea
 PIC24FJ GA0xx, PIC24E/H and dsPIC33E/F have no TECS (Timer1 runs only from Fcy, SOSC or T1CK: the
 guard would need another LPRC-clocked counter, or an external reference).
 
+## Pins
+
+`opt/pin.h`: an I/O point as a node (`opt/pin.c`, was `opt/gpa.c`; `opt/gpa.h` keeps `gpa_t` and
+`gpa_register_node()` for boards that declare their points in C), and the `pin` command
+(`opt/pinio.c`) that makes such points from lines of the rc, so one image serves several carrier
+boards:
+
+```c
+#include "opt/pin.h"
+#include "port/pic24/pin.h"
+
+extern const pin_caps_t board_caps;             // the board's free pins (a board file)
+
+pin_initialize(&board_caps, pin_pic24_port(FCY));   // registers `pin`, PIN_MAX points (16)
+system("/boot/rc");                                 // pin led1 RE0 out 1, pin vin RB5 adc 11, ...
+pin_pic24_lock_pps();                               // the pwm points' PPS mapped: lock it
+```
+
+| Part | What it is |
+|---|---|
+| `pin_caps_t` | the board's: the pins a script may use, a bit per pin of ports A..G (`usable`), which of them are analog (`analog`, `an()` = the ADC channel), the PPS RPn of each (`rp()`), output compare units for PWM, the ADC's full scale. A board file (drn-boards `diro-pic24m/caps.c`). |
+| `pin_port_t` | the chip's: `setup`, `read` (raw), `write` (raw), `release` of one point. `port/pic24/pin.c` is the PIC24FJ GA606/GB606 64-pin one: TRIS/LAT/PORT/ANS/CNPU/CNPD/ODC, the 12-bit ADC sampled in the background by Timer4 (IPL 1, every 250 us, adc points the mean over 64 ms, rms points the RMS about the mean over their window), PWM on OC1/OC2 through PPS. It owns Timer4, the ADC, OC1 and OC2. Another chip stops the build there. |
+| the library | `pin_add()` and the others: plain C, no MCU (host-tested): a pin is taken once, analog only where `analog` says, PWM only on an RPn pin with an OC unit left. |
+| `pin_claim("RF5")` | a pin a driver owns (SPI1's SCK, SDO, SDI): no `pin` line can take it. |
+
+A point's node: read/write one float (`get` / `put` in ArgScript), `NAME -i -s`, `NAME -o ...`,
+`NAME -c -i|-o OFFSET K` (opt/pin.h). `pin` alone lists the points and their values. A carrier
+check (the old `pin -g`) is not in LETS: the carrier's script reads its analog point and stops
+(`exit`) before its output lines. Cost (XC16 -O1, objects): `opt/pinio.c` 6.0 KB and 856 B of RAM
+with `PIN_MAX` 16 (~50 B a point), `port/pic24/pin.c` 2.7 KB and 618 B, `opt/pin.c` 1.9 KB.
+
+## SPI
+
+`vfs/dev/spidev.h`: an SPI bus as a node. A write is one transaction (chip select low, every
+byte exchanged, chip select high), a read gives the bytes received during it (once; the first
+`SPIDEV_MAX`, 32, are kept). It takes the bus as the memory drivers do (`vfs_spi_t` of
+`vfs/dev/spi.h`), so a chip behind the node and an EEPROM or flash on the same bus share it: tasks
+are cooperative, a transaction never interleaves with another.
+
+```c
+#include "port/pic24/spi1.h"
+#include "vfs/dev/spidev.h"
+
+static spidev_t spi1 = {.spi = {NULL, spi1_exchange}, .setup = spi1_setup};
+
+spi1_initialize(FCY, 17, 29, 10);   // SCK RP17 (RF5), SDO RP29 (RB15), SDI RP10 (RF4); 1 MHz mode 0
+pin_claim("RF5"); pin_claim("RB15"); pin_claim("RF4");   // not a `pin` line's
+spidev_register("spi1", &spi1);     // /dev/spi1
+```
+
+The node's command: `spi1 -c NODE` the chip select is the node NODE, a pin node (`pin cs3 RB14
+out 1`: 0.0 selects, 1.0 releases; its write handler is called directly, no handle is kept),
+`-c -` the bus's own `select` again (NULL: none); `-s HZ` and `-m 0..3` through `setup` (the
+whole bus: the memory chips on it run at that clock too); `spi1` alone prints them. ArgScript:
+`send /dev/spi1 ...`, `recv /dev/spi1 0`, `take` (docs/argscript.md, "Any node").
+
+`port/pic24/spi1.c`: SPI1 master of the PIC24FJ GA6xx/GB6xx enhanced SPI (standard buffer, 8 bit,
+Fsck = Fcy / (2 (BRG + 1)), the nearest clock not above the one asked), PPS SDO1 = 7, SCK1OUT = 8,
+SDI1R / SCK1R in RPINR20 (DS30010074). PPS must be unlocked when `spi1_initialize()` runs.
+The exchange waits for each byte (a 1 MHz byte is 8 us). Cost: 360 B (spi1.c) + 1.1 KB (spidev.c).
+
 ## Limits
 
 LETS must run on 64 KB of program memory and 8 KB of RAM, and a PIC24FJ64GP202 build is the one
@@ -227,9 +288,10 @@ the default). It costs some code over constant sizes: on XC16 -O1 +450 B on the 
 reference (62,073 -> 62,526 B, RAM the same), +600 B on a PIC24FJ1024GA606 board. `top mem` shows
 what a board really uses.
 
-ArgScript (`argscript/`) is not part of the floor: on XC16 -O1 it adds 13.3 KB of program memory
-(11.8 KB its own object, the rest C library parts) and 316 B of RAM to a PIC24FJ1024GA606 board,
-more than the ~5 KB the PIC24FJ64GP202 reference leaves (docs/argscript.md, Footprint).
+ArgScript (`argscript/`) is not part of the floor: on XC16 -O1 it adds about 14 KB of program
+memory (its own object ~12.6 KB since `recv` on any node, 2026-12-02, the rest C library parts)
+and 318 B of RAM to a PIC24FJ1024GA606 board, more than the ~5 KB the PIC24FJ64GP202 reference
+leaves (docs/argscript.md, Footprint).
 
 ## UART
 

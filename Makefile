@@ -107,12 +107,18 @@ build/test_clkguard: tests/test_clkguard.c tests/pic24clk/xc.h port/pic24/clkgua
 build/test_clkguard_off: tests/test_clkguard.c tests/pic24clk/xc.h port/pic24/clkguard.c port/pic24/clkguard.h $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) $(CLKG) -DTEST_OFF tests/test_clkguard.c $(KERNEL) -lm -o $@
 
+# pins (opt/pin.c, opt/pinio.c) with a fake MCU port, the SPI node (vfs/dev/spidev.c), ArgScript's
+# send / recv / take on them and on a stream node, on the kernel
+PIN     = opt/pin.c opt/pinio.c vfs/dev/spidev.c argscript/argscript.c tests/pin/caps.c
+build/test_pin: tests/test_pin.c $(PIN) opt/pin.h opt/gpa.h vfs/dev/spidev.h $(KERNEL) | build
+	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) -DPIN_MAX=9 tests/test_pin.c $(PIN) $(KERNEL) -lm -o $@
+
 LIBS    = $(wildcard lib/*.c) $(wildcard opt/*.c)
 
 libs: | build
 	for f in $(LIBS); do $(CC) $(CFLAGS) $(PRELUDE) -Werror -c $$f -o build/$$(basename $$f .c).o || exit 1; done
 
-test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off libs
+test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_pin libs
 	./build/test_kernel
 	./build/test_storage
 	./build/test_sleep
@@ -126,6 +132,7 @@ test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build
 	./build/test_tty_dpx
 	./build/test_clkguard
 	./build/test_clkguard_off
+	./build/test_pin
 	$(CC) $(CFLAGS) $(PRELUDE) -Werror -fsyntax-only -DTTY_PORTS=2 -DTTY_DPX_AUTO=0 -Itests/pic24 port/pic24/tty.c
 	for f in $(KERNEL); do $(CC) $(CFLAGS) $(NOFS) $(PRELUDE) -Werror -fsyntax-only -DVFS_PROC=0 -DVFS_POLL=0 -DBIN_DATE=0 -DBIN_TOP=0 -DBIN_FILES=0 $$f || exit 1; done
 	$(MAKE) -C lib/test

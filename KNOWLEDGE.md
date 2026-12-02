@@ -10,7 +10,7 @@ runs_on: []
 languages: [c]
 tags: [kernel, mcu, shell, scheduler, script]
 status: active
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 # LETS
@@ -100,8 +100,21 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   for the next party unless its driver calls `vfs_peer_new()`: the setup's choice.
   **Link mode prints the prompt (`<cwd>$ `) after every command** (since 8131f4a): programs on the
   other end use it as "command done".
-- **Optional nodes** (`opt/`): `gpa` (GPIO/ADC/DAC channel as a node; one native float per read or
-  write, in physical units), `tty` (non-blocking PIC24F UART, RS485 direction pin; DPX1/DPX2 swap by
+- **Pins** (`opt/pin.h`, owner decision 6, 2026-12-02: gpa + drn-boards pinio merged): `opt/pin.c`
+  the node (was `opt/gpa.c`; `pin_t`, `pin_register_node()`, one float per read/write, `NAME -i/-o/-c`;
+  `opt/gpa.h` + `opt/gpa.c` keep the old names: `gpa_t`, `gpa_register_node()`; link gpa.c OR pin.c);
+  `opt/pinio.c` the `pin` command (`pin NAME PIN in|out|adc|rms|pwm|bus ...`, each point a pin node,
+  `PIN_MAX` 16 static; `pin_initialize(caps, port)`, `pin_claim("RF5")` for a driver's pins,
+  `pin_points()`; the library `pin_add()`... is plain C, host-tested); the board's free pins are a
+  `pin_caps_t` board file; the chip part `pin_port_t` = `port/pic24/pin.c` (`pin_pic24_port(fcy)`,
+  `pin_pic24_lock_pps()`; GA606/GB606 64-pin only; owns Timer4 IPL 1, the ADC, OC1/OC2). No carrier
+  guard (`pin -g`) in LETS: a carrier's script checks its analog point and exits before its outputs.
+- **SPI node** (`vfs/dev/spidev.h`, decision 8): `spidev_register(name, &spidev_t{vfs_spi_t, setup})`;
+  a write = one chip-select transaction, a read = its received bytes (first `SPIDEV_MAX` 32, once);
+  `NAME -c PINNODE|- -s HZ -m 0..3` (CS = a pin node, 0.0 selects; its write handler called
+  directly, no handle kept). `port/pic24/spi1.c`: `spi1_initialize(fcy, rp_sck, rp_sdo, rp_sdi)`,
+  `spi1_setup(hz, mode)`, `spi1_exchange()` (enhanced SPI, 8 bit; the memory drivers can share it).
+- **Optional nodes** (`opt/`): `pin` (above), `tty` (non-blocking PIC24F UART, RS485 direction pin; DPX1/DPX2 swap by
   themselves after 2-4 s (pseudo-random per port, `opt/tty_dpx.h`) of receiving nothing, `-a 0` off,
   `-stat` shows the swaps; `-DTTY_DPX_AUTO=0` builds it out: ~600 B code, 10 B RAM a port).
 - **ArgScript** (`argscript/`, docs/argscript.md; language v2, owner-approved 2026-11-30, breaking):
@@ -111,10 +124,16 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   math only with three words (`not a number` otherwise); `case/of/else/end`, `else if`,
   `A in LO..HI`, `and`/`or` left to right; `run TASK label` (no colon, as goto); message ports
   (`recv PORT [MS]`, `take VAR TYPE [@N]`, `pack`, `send`; a path whose `.N` exists; one 160 B
-  buffer, big-endian, AUTO answers) on router-fs; per-script jump cache (8 x 4 B: a running script
+  buffer, big-endian, AUTO answers) on router-fs; any other node (decision 5, 2026-12-02, replaces
+  drn-boards `frame`): `send NODE ITEMS` = one write (tty bytes, one SPI transaction), `recv NODE
+  [MS [N]]` = N bytes or what came in MS (no N: the first read with bytes; $? count, -1 none; the
+  node open only while it waits), pack items `sum8[:FROM]` / `xor8[:FROM]` (check byte of the bytes
+  so far, Pelco-D `sum8:1`, Pelco-P `xor8`) and `msg[:FROM]` (the message received, kept at the
+  buffer's end once an answer starts, until the answer grows over it); per-script jump cache (8 x 4 B: a running script
   must be restarted after its file is edited); ~4 ms of lines per task call (`task_get_system_time()`,
-  now in `lets/task.h`), not 16 lines (`ARGSCRIPT_STEPS` is gone). PIC24 -O1: 11.8 KB, 316 B static,
-  100 B heap a script (+ path, args, 32 B a variable, 160 B + path while it holds a port).
+  now in `lets/task.h`), not 16 lines (`ARGSCRIPT_STEPS` is gone). PIC24 -O1: 12.6 KB (+0.8 KB for
+  any-node / sum8 / xor8 / msg), 318 B static, 102 B heap a script (+ path, args, 32 B a variable,
+  160 B + path while it holds a port).
 - **Libraries** (`lib/`): `args` (argv, dotted paths such as `1.2.5`), `byte8` (framing + CRC16, up to
   250 data bytes), `ddata`, `pidlib`, `queue`, `ema_filter`, `medianfilter` (the PIC24 device ID `uuid` is in `port/pic24`).
 - **Table sizes are not build flags** (owner 2026-11-27, "LETS must be universal"): the project's
@@ -137,10 +156,13 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   commands, `top.c`, `kill.c`, `date.c`, `reboot.c`, `ed.c`, `lines.c`).
 - `vfs/` - node table (`node.c`), tree (`vfs.c`), POSIX calls (`posix.c`), RAM files of /tmp (`tmp.c`),
   tiny power-loss-safe file system (`tfs.c`, `tfsvfs.c`), `onefs.c`, memory drivers
-  `dev/` (25xx EEPROM, 23xx SRAM, SST25 flash, PIC24FJ flash, RAM disk, partitions).
+  `dev/` (25xx EEPROM, 23xx SRAM, SST25 flash, PIC24FJ flash, RAM disk, partitions; `spidev`: an SPI
+  bus as a node).
+- `opt/` - optional nodes: `pin.c` (+ `pinio.c`, the `pin` command; `gpa.c`/`gpa.h` the old names), `tty.h`.
 - `argscript/` - the script language. `lib/` - portable libraries.
 - `port/` - `host`, `cortex-m`, `efr32` (ZG23 linker script, flash, syscalls, watchdog), `nrf52`,
-  `pic24` (`wdt.c`: watchdog / reset-cause hooks, `clkguard.c`: the clock against the LPRC).
+  `pic24` (`wdt.c`: watchdog / reset-cause hooks, `clkguard.c`: the clock against the LPRC, `pin.c`:
+  the `pin` command's chip part, `spi1.c`: SPI1 master).
 - `docs/` - `kernel.md`, `vfs.md`, `argscript.md`, `porting.md`, `linux.md`.
 - `examples/host/`, `tests/` - PC demos and host tests.
 
@@ -212,11 +234,24 @@ Other:
   (owner decision open). A `recv` server built with `VFS_FD_TASK=1` keeps its port now (see History).
 - ArgScript: a script run by its name (vfs interpreter) gets no `$1..$9`: `posix_run_script()`
   passes only {"exec", path, name} (owner decision open: forward argv, or argcmd only).
-- ArgScript (13.3 KB linked) does not fit the PIC24FJ64GP202 floor build (about 5 KB left; its first
+- `port/pic24/pin.c` and `spi1.c` are compiled (XC16) and linked into a trial pic24m-universal image
+  (2026-12-02), not run on hardware. The DiRo caps (drn-boards `diro-pic24m/caps.c`) list RB14,
+  RB15, RF4, RF5 as free: a board with /dev/spi1 calls `pin_claim()` for SCK/SDO/SDI.
+- `recv` on a stream node: a script killed while it waits leaves that node's handle open unless
+  `VFS_FD_TASK=1` (as a port). A float field from `set` math goes through 7-digit text between
+  steps: a value map can differ from C in the last unit (test against the C reference).
+- ArgScript (~14 KB linked) does not fit the PIC24FJ64GP202 floor build (about 5 KB left; its first
   version, 6.3 KB, did not fit either): owner decision open.
 
 ## History
 
+- 2026-12-02 (branch core-20261202, owner decisions 5, 6, 8 for the universal firmware): ArgScript
+  `send` / `recv` / `take` on any node + `sum8` / `xor8` / `msg` (drn-boards `frame` goes);
+  `opt/pin` = gpa + drn-boards pinio (without the carrier guard), `port/pic24/pin.c`; SPI node
+  `vfs/dev/spidev.c` + `port/pic24/spi1.c`. Host tests: as_test (fake tty: loopback, replies in
+  pieces, timeout, short reply, drain; fake SPI; a port server relaying a device's reply),
+  tests/test_pin.c (pinio's tests ported, the command on the kernel with a fake port, gpa names,
+  the SPI node with a pin CS, ArgScript on the real kernel with poll() wake).
 - 2026-12-01: PIC24 clock guard (`port/pic24/clkguard.c`), from the bench diagnostic of drn-boards
   diag-clock-20261201 (SCU-IO 3.3 x fast after a 24 V switch-on, recovered by its reset); in the
   port, chip-level, settings by `LETS_CLKGUARD()`; the periodic check moved from a task to the

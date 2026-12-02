@@ -88,7 +88,10 @@ Add `kernel/`, `bin/`, `vfs/node.c`, `vfs/vfs.c`, `vfs/posix.c`, `vfs/tmp.c`, `v
 `LETS_WDT`) to your MPLAB X project (XC16), plus any `opt/` node your board uses (the PIC24 UART
 `opt/tty.h` is `port/pic24/tty.c`; the device ID is `port/pic24/uuid.c`; the clock guard, which
 resets a PIC24FJ GA6xx/GB6xx whose clock runs far off, is `port/pic24/clkguard.c`, docs/porting.md
-"Clock guard"). Without
+"Clock guard"; points made by `pin` lines of the rc are `opt/pin.c` + `opt/pinio.c` with
+`port/pic24/pin.c`, SPI1 as `/dev/spi1` is `vfs/dev/spidev.c` with `port/pic24/spi1.c`,
+docs/porting.md "Pins", "SPI"). `opt/gpa.c` is now `opt/pin.c` (`opt/gpa.c` and `opt/gpa.h` keep the
+old names: link one of `gpa.c` / `pin.c`). Without
 tfs define `VFS_NO_TFS`; with it add `vfs/tfs.c`, `vfs/tfsvfs.c` and the memory drivers from
 `vfs/dev/` (`vfs/dev/flash24.c` with `port/pic24/flash24.c`). A project from before 2026-11-19
 changes: `bin/tmp.c` -> `vfs/tmp.c`, `vfs/bin.c` -> `bin/bin.c`, `vfs/ed.c` -> `bin/ed.c`,
@@ -177,7 +180,7 @@ See [docs/kernel.md](docs/kernel.md) (rules: tasks, memory, nodes, commands, sty
 |------|-|
 | `kernel/` | scheduler (`task`), heap (`alloc`) |
 | `bin/` | the programs: the shell and its commands (`bin.c`: the table of built-in commands and the file commands `ls cat cp ...`; `top`, `kill`, `ed`, ...) |
-| `opt/` | optional nodes for a board: `gpa` (a GPIO pin, ADC or DAC channel as a node, in physical units), `tty` (`tty.h`: a UART that never makes a write wait, with an RS485 direction pin; the PIC24F one is `port/pic24/tty.c`) |
+| `opt/` | optional nodes for a board: `pin` (a GPIO pin, ADC, PWM or DAC channel as a node, in physical units; was `gpa`), `pinio.c` (the `pin` command: points made by a line of the rc, the chip part in `port/pic24/pin.c`), `tty` (`tty.h`: a UART that never makes a write wait, with an RS485 direction pin; the PIC24F one is `port/pic24/tty.c`) |
 | `vfs/` | the node table (`node`), the tree (`vfs`), the C-library calls (`posix`), RAM files (`tmp`), the tiny file system (`tfs`), memory drivers (`dev/`: SPI EEPROM, SPI SRAM, SST25VF SPI flash, RAM disk, PIC24FJ flash, partitions) |
 | `argscript/` | the script language |
 | `lib/` | `args` (command-line parsing) and the portable libraries, see [lib/README.md](lib/README.md) |
