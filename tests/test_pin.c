@@ -309,6 +309,18 @@ static void command(void)
 	/* a driver's pins (SPI1's) */
 	CHECK(pin_claim("RF5") == 0 && pin_claim("rf5") == -1 && pin_claim("RE0") == -1 && pin_claim("X1") == -1);
 	CHECK(system("pin sck RF5 out") == -1);
+	/* a point made again on its pin (a carrier's guard: read as rms, then the carrier's point):
+	   the same node, the new mode; another pin is refused; a refused line keeps the old point */
+	CHECK(system("pin vin RB5 rms 100 30") == 0 && fabsf(get("/dev/vin") - 17.1f) < 0.1f);
+	CHECK(system("pin vin RB5 out 1") == 0 && (lat[1] & 0x20) && !(tris[1] & 0x20) && get("/dev/vin") == 1.0f);
+	CHECK(put("/dev/vin", 0.0f) == 4 && !(lat[1] & 0x20));
+	CHECK(system("pin vin RB6 in") == -1 && system("pin vin RB5 pwm 10") == -1 && put("/dev/vin", 1.0f) == 4);
+	refuse_setup = 1;
+	CHECK(system("pin vin RB5 in") == -1 && put("/dev/vin", 0.0f) == 4);
+	refuse_setup = 0;
+	CHECK(system("pin led1 RB5 in") == -1 && system("pin x RB5 in") == -1);
+	CHECK(system("pin vin RB5 adc 11") == 0 && (tris[1] & 0x20) && fabsf(get("/dev/vin") - 18.155f) < 0.01f &&
+	      put("/dev/vin", 1.0f) < 0 && pin_find(pin_points(), "vin") == 1);
 	/* the list, help */
 	CHECK(system("pin") == 0 && system("pin -h") == 0 && system("pin -x") == -1);
 	CHECK(pin_points()->n == 7);

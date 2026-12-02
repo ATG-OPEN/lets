@@ -372,11 +372,76 @@ static int list(void)
 	return 0;
 }
 
+/* the node of point i as its mode wants it: written by outputs, its scale */
+static void node_set(int i)
+{
+	const pin_point_t *pt = &point[i];
+	pin_t *g = &node[i];
+
+	memset(g, 0, sizeof(*g));
+	g->channel = i;
+	g->read = raw_read;
+	if (pt->mode == PIN_MODE_OUT || pt->mode == PIN_MODE_PWM || pt->mode == PIN_MODE_BUS) {
+		g->write = raw_write;
+		g->write_k = (pt->mode == PIN_MODE_PWM) ? 1000.0f : 1.0f;
+	}
+	pin_scale(&pins, pt, &g->read_k, &g->read_offset);
+}
+
+static void swap(int a, int b)
+{
+	pin_point_t t = point[a];
+
+	point[a] = point[b];
+	point[b] = t;
+}
+
+/*
+ * `pin NAME PIN MODE ...` for a point NAME already on PIN: the point made again in the new mode,
+ * its node kept (a carrier's script reads a pin as adc or rms, decides, then makes it its output).
+ * The point goes last, is dropped and added again there, then moves back. Refused (the old point
+ * set up again): the line's reason.
+ */
+static int remake(int j, int argc, char *argv[])
+{
+	pin_point_t old = point[j];
+	int last = pins.n - 1;
+	const char *why = "the port can't set it up";
+	uint8_t pn, bit;
+
+	if (pin_parse(argv[2], &pn, &bit) < 0 || pn != old.port || bit != old.bit) {
+		printf("pin %s: name in use (on %s: the same pin only)\n", argv[1], argv[2]);
+		return -1;
+	}
+	swap(j, last);
+	pin_drop_last(&pins);
+	port->release(&old);
+	if (pin_add(&pins, argc - 1, argv + 1, &why) >= 0) {
+		if (port->setup(&point[last]) == 0) {
+			swap(j, last);
+			node_set(j);
+			return 0;
+		}
+		port->release(&point[last]);
+		pin_drop_last(&pins);
+		why = "the port can't set it up";
+	}
+	/* the old point again (its pins were free a moment ago) */
+	point[last] = old;
+	pins.taken[old.port] |= pin_point_mask(&old);
+	if (old.mode == PIN_MODE_PWM)
+		pins.pwm_used |= (uint8_t)(1u << old.unit);
+	pins.n++;
+	(void)port->setup(&old);
+	swap(j, last);
+	printf("pin %s: %s\n", argv[1], why);
+	return -1;
+}
+
 static int pin_command(void *args, int argc, char *argv[])
 {
 	const char *why;
 	pin_point_t *pt;
-	pin_t *g;
 	int i;
 
 	(void)args;
@@ -387,6 +452,10 @@ static int pin_command(void *args, int argc, char *argv[])
 		       "bus N [V] [od]; pin\n");
 		return (argv[1][1] == 'h') ? 0 : -1;
 	}
+
+	i = pin_find(&pins, argv[1]);
+	if (i >= 0 && argc > 3)
+		return remake(i, argc, argv);
 
 	i = pin_add(&pins, argc - 1, argv + 1, &why);
 	if (i < 0) {
@@ -402,17 +471,8 @@ static int pin_command(void *args, int argc, char *argv[])
 		return -1;
 	}
 
-	g = &node[i];
-	memset(g, 0, sizeof(*g));
-	g->channel = i;
-	g->read = raw_read;
-	if (pt->mode == PIN_MODE_OUT || pt->mode == PIN_MODE_PWM || pt->mode == PIN_MODE_BUS) {
-		g->write = raw_write;
-		g->write_k = (pt->mode == PIN_MODE_PWM) ? 1000.0f : 1.0f;
-	}
-	pin_scale(&pins, pt, &g->read_k, &g->read_offset);
-
-	if (pin_register_node(pt->name, g) < 0) {
+	node_set(i);
+	if (pin_register_node(pt->name, &node[i]) < 0) {
 		port->release(pt);
 		pin_drop_last(&pins);
 		printf("pin %s: no node (LETS_STORAGE nodes in main.c?)\n", argv[1]);
