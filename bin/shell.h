@@ -5,6 +5,7 @@
 #define SHELL_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "../kernel/task.h"
 
@@ -73,6 +74,21 @@ void shell_wait(task_t *t);
  * out a shell that was given the old word.
  */
 int shell_passwd(void *args, int argc, char *argv[]);
+
+/**
+ * @brief HMAC-SHA256(key = the shell's password, @p msg of @p n bytes) into @p mac (32 bytes):
+ *        a program checks the same password by challenge and response without seeing it (ft's
+ *        LOGIN). There is one password on a node, this one.
+ *
+ * Built with -DSHELL_PASSWORD_HMAC=1 (and lib/sha256.c in the project): the shell then keeps
+ * the word also as a prepared HMAC key (64 B of RAM; the word itself is not kept).
+ *
+ * @param msg NULL: only tells whether there is a password.
+ * @return 0 done; 1 no password (`passwd -`, an empty default, -DSHELL_NO_PASSWORD: the shell is
+ *         open, so is the program); -1 there is a password but the shell was built without
+ *         SHELL_PASSWORD_HMAC (nothing can be checked: refuse).
+ */
+int shell_password_mac(const void *msg, unsigned int n, uint8_t *mac);
 
 /**
  * @brief The `logout` command: locks the shell it is typed into again, as a new peer would;

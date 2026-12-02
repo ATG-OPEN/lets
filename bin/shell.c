@@ -41,6 +41,9 @@
  * and the prompt when the word is taken.
  * A wrong word: no command runs, the rest of what was read is dropped and the shell reads
  * nothing for SHELL_PASSWORD_DELAY ms. Only a 32-bit hash of the word is kept.
+ * -DSHELL_PASSWORD_HMAC=1 also keeps the word as a prepared HMAC-SHA256 key (lib/sha256, 64 B
+ * of RAM, not the word itself): shell_password_mac() lets a program check the same password by
+ * challenge and response without seeing it (ft's LOGIN).
  * `logout` locks the shell it is typed into again: its next line is a password.
  */
 
@@ -55,6 +58,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
+
+#ifndef SHELL_PASSWORD_HMAC
+#define SHELL_PASSWORD_HMAC 0 /* 1: shell_password_mac() (lib/sha256.c linked) */
+#endif
+#if SHELL_PASSWORD_HMAC && !defined(SHELL_NO_PASSWORD)
+#include "../lib/sha256.h"
+#endif
 
 #define SHELL_BUFFER_SIZE 128 /* longest command line */
 
@@ -174,6 +184,32 @@ static uint32_t shell_hash(const char *word)
 	return h | 1u; /* never 0, which is no password */
 }
 
+#if SHELL_PASSWORD_HMAC
+static hmac_sha256_key_t shell_password_key; /* the word as an HMAC-SHA256 key */
+#endif
+
+/* the password from now on: @word, NULL or "" none */
+static void shell_password_take(const char *word)
+{
+	bool none = (word == NULL || word[0] == '\0');
+
+	shell_password = none ? 0 : shell_hash(word);
+	shell_password_set = true;
+#if SHELL_PASSWORD_HMAC
+	if (!none) {
+		hmac_sha256_key(&shell_password_key, word, strlen(word));
+	}
+#endif
+}
+
+/* the built-in password, until passwd runs */
+static void shell_password_default(void)
+{
+	if (!shell_password_set) {
+		shell_password_take(SHELL_PASSWORD_DEFAULT);
+	}
+}
+
 int shell_passwd(void *args, int argc, char *argv[])
 {
 	if (argc != 2) {
@@ -181,10 +217,30 @@ int shell_passwd(void *args, int argc, char *argv[])
 		return -1;
 	}
 
-	shell_password = (strcmp(argv[1], "-") == 0) ? 0 : shell_hash(argv[1]);
-	shell_password_set = true;
+	shell_password_take((strcmp(argv[1], "-") == 0) ? NULL : argv[1]);
 
 	return 0;
+}
+
+int shell_password_mac(const void *msg, unsigned int n, uint8_t *mac)
+{
+	shell_password_default();
+
+	if (shell_password == 0) {
+		return 1;
+	}
+#if SHELL_PASSWORD_HMAC
+	if (msg != NULL) {
+		hmac_sha256_mac(&shell_password_key, msg, n, mac);
+	}
+
+	return 0;
+#else
+	(void)msg;
+	(void)n;
+	(void)mac;
+	return -1;
+#endif
 }
 
 int shell_logout(void *args, int argc, char *argv[])
@@ -210,10 +266,7 @@ static bool shell_locked(void)
 {
 	int in = vfs_stream(0);
 
-	if (!shell_password_set) {
-		shell_password_set = true;
-		shell_password = (SHELL_PASSWORD_DEFAULT[0] != '\0') ? shell_hash(SHELL_PASSWORD_DEFAULT) : 0;
-	}
+	shell_password_default();
 
 	if (vfs_peer_changed(0) || shell->granted != (uint8_t)(in + 1)) {
 		shell->granted = 0;
@@ -238,6 +291,14 @@ static void shell_password_try(char *line)
 }
 #else
 #define shell_locked() false
+
+int shell_password_mac(const void *msg, unsigned int n, uint8_t *mac)
+{
+	(void)msg;
+	(void)n;
+	(void)mac;
+	return 1; /* built without a password: open */
+}
 #endif
 
 /*

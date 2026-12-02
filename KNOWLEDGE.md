@@ -138,7 +138,19 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   any-node / sum8 / xor8 / msg), 318 B static, 102 B heap a script (+ path, args, 32 B a variable,
   160 B + path while it holds a port).
 - **Libraries** (`lib/`): `args` (argv, dotted paths such as `1.2.5`), `byte8` (framing + CRC16, up to
-  250 data bytes), `ddata`, `pidlib`, `queue`, `ema_filter`, `medianfilter` (the PIC24 device ID `uuid` is in `port/pic24`).
+  250 data bytes), `ddata`, `pidlib`, `queue`, `ema_filter`, `medianfilter`, `sha256` (SHA-256,
+  HMAC-SHA256 with a prepared key `hmac_sha256_key_t`, `sha256_equal()` constant time), `ft` (file
+  transfer protocol, port 224) (the PIC24 device ID `uuid` is in `port/pic24`).
+- **ft** (docs/ft.md, branch `ft-20261202`, spec drn-v2spec ce6ef84 `docs/v2/ft.md`): `ft [-f FREEDIR]
+  NODE` (`opt/ft.c`, `int ft_main(argc, argv)`, register with `LETS_COMMAND(ft_main)` +
+  `vfs_register_app("ft", LETS_COMMAND_OF(ft_main))`); a tty = byte8 CRC16, a path with `.N` (or not
+  a device: `.N` made) = DRN app port, peer = `.N` text, answers AUTO. Protocol `lib/ft`:
+  `ft_init(&ft, &ops, ctx, free_dir)`, `ft_request(&ft, peer, now_ms, req, n, answer)`, `ft_ops_t`
+  (stat, entry, read, write-at-end, remove, rename, mac, noise). LOGIN = CHALLENGE + HMAC-SHA256(the
+  shell's password, nonce) through `shell_password_mac()` (shell built with
+  `-DSHELL_PASSWORD_HMAC=1`, +64 B RAM; without it LOGIN answers 7). F2: LIST/READ/STAT outside
+  the free dir need LOGIN. Temp `DIR/~XXXXXXXX.ft`, one write per WRITE (open/close: resumable),
+  CLOSE CRC-32 then `rename()`. ~8.9 KB flash (not GP202), ~640 B heap (+270 B on a tty).
 - **Table sizes are not build flags** (owner 2026-11-27, "LETS must be universal"): the project's
   main.c defines the tables and heap once, `LETS_STORAGE(tasks, nodes, fds, dirs, blocks, heap)`
   (`kernel/storage.h`; 0 = LETS's default: 16, 24, 8, 8 (6 no tfs, +1 /proc), 32, 2048 B).
@@ -149,12 +161,13 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   symbols: XC16 (no `--gc-sections`) keeps an overridden weak array's RAM. Cost: +450 B code on the
   GP202 reference (XC16 -O1), RAM the same. `TTY_PORTS` and `ARGSCRIPT_VARS` stay build flags (they
   pick code: UART interrupts, variables).
-- **Build flags:** `VFS_NO_TFS`, `VFS_SYSTEM_STACK` (384 B, XC16), `SHELL_PASSWORD_DEFAULT`, `LETS_WDT` (0),
+- **Build flags:** `VFS_NO_TFS`, `VFS_SYSTEM_STACK` (384 B, XC16), `SHELL_PASSWORD_DEFAULT`, `SHELL_PASSWORD_HMAC` (0; 1: `shell_password_mac()` for ft), `LETS_WDT` (0),
   `LETS_WDT_MS` (2000; PIC24 uses config bits), `LETS_WDT_DEFAULT_MS` (1000), `LETS_WDT_NO_TRAPS`.
 
 ## Where things are
 
 - `kernel/` - scheduler (`task.c`), heap (`alloc.c`).
+- `opt/` - optional nodes (`gpa`, `tty.h`) and the `ft` program.
 - `bin/` - the programs: shell and commands (`shell.c`, `bin.c` - the command table and the file
   commands, `top.c`, `kill.c`, `date.c`, `reboot.c`, `ed.c`, `lines.c`).
 - `vfs/` - node table (`node.c`), tree (`vfs.c`), POSIX calls (`posix.c`), RAM files of /tmp (`tmp.c`),
@@ -167,6 +180,8 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   `pic24` (`wdt.c`: watchdog / reset-cause hooks, `clkguard.c`: the clock against the LPRC, `pin.c`:
   the `pin` command's chip part, `spi1.c`: SPI1 master).
 - `docs/` - `kernel.md`, `vfs.md`, `argscript.md`, `porting.md`, `linux.md`.
+  `pic24` (`wdt.c`: watchdog / reset-cause hooks, `clkguard.c`: the clock against the LPRC).
+- `docs/` - `kernel.md`, `vfs.md`, `argscript.md`, `porting.md`, `linux.md`, `ft.md`.
 - `examples/host/`, `tests/` - PC demos and host tests.
 
 ## Build and test
@@ -221,6 +236,11 @@ Other:
   link mode (no prompt after a command) must accept or use it.
 - Branch `fixes-2026-11-16` (9905b7a, EFR32 tty receive through LDMA while the flash is busy) is
   not tested on hardware and not merged.
+- ft: `/cfg/user` cannot be a directory of the flat `/cfg` tfs (no mount inside a mount): a board
+  needs a partition or device of its own mounted at the top (e.g. `/user`) and `ft -f /user`;
+  `ft` says at start when FREEDIR is not a directory. After a wrong LOGIN no CHALLENGE is answered
+  for 2 s, for any peer (as the shell's SHELL_PASSWORD_DELAY). A name over 15 characters is
+  refused at OPEN (4), so no temporary file is left (tester 2026-12-02).
 - `tfs` directly (not through the vfs): `tfs_remove`/`tfs_rename` of an open file still frees its blocks;
   a TFS_TRUNC writer's close drops the old file even if another handle reads it.
 - Watchdog: `wdt-all` (every task watched, hooks only in ports) tested on the EFR32 kits
@@ -264,6 +284,11 @@ Other:
   pieces, timeout, short reply, drain; fake SPI; a port server relaying a device's reply),
   tests/test_pin.c (pinio's tests ported, the command on the kernel with a fake port, gpa names,
   the SPI node with a pin CS, ArgScript on the real kernel with poll() wake).
+- 2026-12-02 (branch `ft-20261202`): ft, file transfer (port 224): `lib/sha256`, `lib/ft`, `opt/ft.c`,
+  `shell_password_mac()` (`SHELL_PASSWORD_HMAC`), `tfs_rename()` over an existing file in one step
+  (newer generation first; it dropped the target first before: a power loss lost it). Host tests
+  `lib/test/test_sha256.c`, `lib/test/test_ft.c`, `tests/test_ft.c`. Not run on hardware.
+
 - 2026-12-01: PIC24 clock guard (`port/pic24/clkguard.c`), from the bench diagnostic of drn-boards
   diag-clock-20261201 (SCU-IO 3.3 x fast after a 24 V switch-on, recovered by its reset); in the
   port, chip-level, settings by `LETS_CLKGUARD()`; the periodic check moved from a task to the
