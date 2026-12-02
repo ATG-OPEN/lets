@@ -260,6 +260,35 @@ whole bus: the memory chips on it run at that clock too); `spi1` alone prints th
 Fsck = Fcy / (2 (BRG + 1)), the nearest clock not above the one asked), PPS SDO1 = 7, SCK1OUT = 8,
 SDI1R / SCK1R in RPINR20 (DS30010074). PPS must be unlocked when `spi1_initialize()` runs.
 The exchange waits for each byte (a 1 MHz byte is 8 us). Cost: 360 B (spi1.c) + 1.1 KB (spidev.c).
+
+## I2C
+
+`vfs/dev/i2cdev.h`: an I2C master bus as a node, made as the SPI node. A write `ADDR NREAD
+DATA...` is one transaction: START, ADDR+W, DATA, a repeated START, ADDR+R, NREAD bytes (the last
+not acknowledged), STOP (no DATA: the read alone; neither: the address alone). It returns its
+length, or -1 when the chip did not acknowledge (errno EIO) or the bytes are no transaction
+(EINVAL). A read gives the NREAD bytes once (`I2CDEV_MAX` 32 at most).
+
+```c
+#include "port/pic24/i2c1.h"
+#include "vfs/dev/i2cdev.h"
+
+static i2cdev_t i2c1 = {.transfer = i2c1_transfer, .setup = i2c1_setup};
+
+i2c1_initialize(FCY);               // SCL1 RG2, SDA1 RG3 (fixed pins); nothing touched yet
+pin_claim("RG2"); pin_claim("RG3"); // not a `pin` line's
+i2cdev_register("i2c1", &i2c1);     // /dev/i2c1
+```
+
+The node's command: `i2c1` the clock and the last result, `i2c1 -s HZ` the clock (10 kHz..1 MHz,
+100 kHz until the first `-s` or transaction), `i2c1 -d` the addresses 0x08..0x77 that acknowledge.
+ArgScript: `send /dev/i2c1 0x48 2 0x00` (register 0 of chip 0x48, read 2), `recv /dev/i2c1 0`,
+`take t i16`; `$?` -1 when no chip answered.
+
+`port/pic24/i2c1.c`: I2C1 master of the PIC24FJ GA6xx/GB6xx, polled, every step bounded (~20 ms
+at 16 MIPS; a stuck bus resets the module and answers -1). I2C1BRG = Fcy / Fscl - Fcy x 120 ns - 2
+(DS30010074, as MCC: 157 for 100 kHz, 37 for 400 kHz at Fcy 16 MHz). The module is enabled by the
+first `i2c1_setup()`: until then RG2 / RG3 stay inputs. Host test: `tests/test_i2c.c`.
 ## Firmware update
 
 `opt/fwup.c` (`update FILE`, `/dev/fw`, the trial and its confirmation) needs a chip with two

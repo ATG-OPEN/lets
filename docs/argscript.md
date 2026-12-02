@@ -469,6 +469,14 @@ recv /dev/spi1 0                       # its 4 received bytes: $? 4
 take id u16 @1
 ```
 
+**I2C** (`/dev/i2c1`, vfs/dev/i2cdev.h): a send is `ADDR NREAD DATA...`, one transaction:
+
+```text
+send /dev/i2c1 0x48 2 0x00             # chip 0x48: write 00, read 2 bytes; $? -1: no answer
+recv /dev/i2c1 0                       # the 2 bytes: $? 2
+take t i16
+```
+
 **Value maps** (a device's units to its field) are `set` lines in float, step by step:
 `set z $deg * -980.562` then `set z $z + 67744.78` then `send ... u16:$z`. A float to a whole
 field is cut toward 0 (as a C cast) and then to the field's bits; clamp first (`if $z < 0`...).
