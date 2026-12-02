@@ -7,6 +7,7 @@ lib/test/test_spiral
 lib/test/test_byte8
 lib/test/test_sha256
 lib/test/test_ft
+lib/test/test_ft_attack
 *.o
 *.dSYM/
 .DS_Store
