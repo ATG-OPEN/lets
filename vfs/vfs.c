@@ -642,6 +642,19 @@ void seekdir(DIR *d, long at)
 /* -------------------------------------------------------------------------- */
 /* nodes, commands, directories */
 
+/* a plain node (/dev, /bin) is called @p name already: a bare name finds only the first, and `ls`
+   showed both (a board's /dev 2026-12-02) */
+static bool vfs_plain_taken(const char *name)
+{
+	for (int i = 0; i < (int)vfs_nodes_max; i++) {
+		if (vfs_used(i) && !vfs_prefixed(vfs_at(i)) && strcmp(vfs_at(i)->name, name) == 0) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 int vfs_node_create(const char *path, bool hidden, void *args, const vfs_handler_t *handlers)
 {
 	vfs_path_t p;
@@ -651,7 +664,7 @@ int vfs_node_create(const char *path, bool hidden, void *args, const vfs_handler
 	}
 
 	if (strchr(path, '/') == NULL) {
-		return vfs_node_new(path, hidden, args, handlers);
+		return vfs_plain_taken(path) ? -1 : vfs_node_new(path, hidden, args, handlers);
 	}
 
 	if (vfs_resolve(path, &p) < 0 || p.kind != VFS_NONE) {
@@ -902,7 +915,7 @@ static const vfs_handler_t vfs_blk_handlers = {
 
 int vfs_blk_register(const char *name, vfs_blk_t *blk)
 {
-	if (name == NULL || blk == NULL || strchr(name, '/') != NULL) {
+	if (name == NULL || blk == NULL || strchr(name, '/') != NULL || vfs_plain_taken(name)) {
 		return -1;
 	}
 

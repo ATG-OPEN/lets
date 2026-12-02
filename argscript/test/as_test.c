@@ -172,10 +172,33 @@ task_t *task_create(const char *name, int (*entry)(void *arg, uint64_t system_ti
 	return NULL;
 }
 
+/* LETS_IOC_TASK: handles the kernel closes when their task ends or is killed */
+static int owned_fd[8], owned_by[8], owned_n;
+
+int t_ioctl(int fd, unsigned long request, ...)
+{
+	if (request != LETS_IOC_TASK || current < 0 || owned_n >= 8) {
+		return -1;
+	}
+	owned_fd[owned_n] = fd;
+	owned_by[owned_n++] = current;
+	return 0;
+}
+
 static void stop(int i)
 {
 	tasks[i].state = TASK_UNUSED;
 	free_owner(i);
+	for (int k = 0; k < owned_n; k++) {
+		if (owned_by[k] == i) {
+			int fd = owned_fd[k];
+
+			owned_fd[k] = owned_fd[--owned_n];
+			owned_by[k] = owned_by[owned_n];
+			k--;
+			t_close(fd); /* the kernel's close: the script did not */
+		}
+	}
 }
 
 static bool task_named(const char *name)
@@ -283,13 +306,6 @@ static void deliver(void)
 void shell_wait(task_t *t)
 {
 	(void)t;
-}
-
-/* LETS_IOC_TASK: the kernel would close it at the script's end; nothing to do here */
-int t_ioctl(int fd, unsigned long request, ...)
-{
-	(void)fd;
-	return (request == LETS_IOC_TASK) ? 0 : -1;
 }
 
 int t_poll(struct pollfd *fds, nfds_t n, int timeout)
@@ -521,6 +537,13 @@ off_t t_lseek(int fd, off_t offset, int whence)
 
 int t_close(int fd)
 {
+	for (int k = 0; k < owned_n; k++) {
+		if (owned_fd[k] == fd) { /* closed: nothing for the kernel to close at the end */
+			owned_fd[k] = owned_fd[--owned_n];
+			owned_by[k] = owned_by[owned_n];
+			break;
+		}
+	}
 	if (fd == 9)
 		open_files--;
 	if (fd == 20) {
@@ -861,7 +884,7 @@ static void test_bugs(void)
 	check("bug: if with an empty variable",
 	      "if $x == zoom\necho yes\nelse\necho no\nend\nif $x != zoom\necho differs\nend", 5,
 	      "[echo no][echo differs]");
-	check("bug: math with an empty variable", "set n $c + 1\necho never", 5, "{-as line 1: not a number}");
+	check("bug: math with an empty variable", "set n $c + 1\necho never", 5, "{t line 1: not a number}");
 	check("bug: hex numbers",
 	      "set a 0x10 + 1\necho $a\nif 0x10 == 16\necho same\nend\nset b 0xff\nif $b == 255\necho ff\nend", 5,
 	      "[echo 17][echo same][echo ff]");
@@ -884,10 +907,10 @@ static void test_tester(void)
 
 	check("tester: a cut keyword line stops",
 	      "send /hex str8:am.atg.pelco u16:0x0100 u8:1 str8:Camera str8:abcdefghijklmnopqrstuvwxyz u16:1234", 5,
-	      "{-as line 1: line too long}");
+	      "{t line 1: line too long}");
 	check("tester: a cut command line stops",
 	      "echo 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123", 5,
-	      "{-as line 1: line too long}");
+	      "{t line 1: line too long}");
 	check("tester: blanks cut off a line do not matter",
 	      "echo 012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789        ", 5,
 	      "[echo 012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789]");
@@ -900,25 +923,25 @@ static void test_tester(void)
 	check("tester: u32 against a float", "if 4294967295 > 1.5\necho more\nend", 5, "[echo more]");
 
 	check("tester: repeat 40000", "set n 0\nrepeat 40000\nset n $n + 1\nend\necho $n", 5000, "[echo 40000]");
-	check("tester: repeat over its most", "repeat 65536\necho bad\nend", 5, "{-as line 1: bad argument}");
+	check("tester: repeat over its most", "repeat 65536\necho bad\nend", 5, "{t line 1: bad argument}");
 
 	check("tester: else if in a case", "case 5\nof 1\necho one\nelse if 0\necho elseif-ran\nend", 5,
-	      "{-as line 4: else without if}");
+	      "{t line 4: else without if}");
 	check("tester: of after a case's else", "case 5\nof 1\necho one\nelse\necho e\nof 5\necho five\nend", 5,
-	      "{-as line 6: of without case}");
+	      "{t line 6: of without case}");
 	check("tester: of after a case's else, a matching of ran", "case 1\nof 1\necho one\nelse\necho e\nof 5\nend", 5,
-	      "[echo one]{-as line 6: of without case}");
+	      "[echo one]{t line 6: of without case}");
 	check("tester: a second plain else", "if 0\necho a\nelse\necho b\nelse\necho c\nend", 5,
-	      "{-as line 5: else without if}");
+	      "{t line 5: else without if}");
 	check("tester: a second plain else, the if ran", "if 1\necho a\nelse\necho b\nelse\necho c\nend", 5,
-	      "[echo a]{-as line 5: else without if}");
-	check("tester: of in an if", "if 0\necho a\nof 1\necho b\nend", 5, "{-as line 3: of without case}");
+	      "[echo a]{t line 5: else without if}");
+	check("tester: of in an if", "if 0\necho a\nof 1\necho b\nend", 5, "{t line 3: of without case}");
 	check("tester: a plain else after else if is fine",
 	      "set r 3\nif $r == 1\necho a\nelse if $r == 2\necho b\nelse\necho c\nend", 5, "[echo c]");
 	check("tester: break out of an else part", "while 1\nif 0\necho a\nelse\nbreak\nend\nend\necho out", 5,
 	      "[echo out]");
-	check("tester: if without a condition", "if\necho never\nend\necho after", 5, "{-as line 1: bad argument}");
-	check("tester: while without a condition", "while\nend", 5, "{-as line 1: bad argument}");
+	check("tester: if without a condition", "if\necho never\nend\necho after", 5, "{t line 1: bad argument}");
+	check("tester: while without a condition", "while\nend", 5, "{t line 1: bad argument}");
 
 	check("tester: a quote inside a word does not hide a comment", "echo it\"s # c", 5, "[echo it\"s]");
 	check("tester: a name over 7 letters is unknown", "set abcdefg 5\necho [$abcdefgh]", 5, "[echo []]");
@@ -951,7 +974,7 @@ static void test_syntax(void)
 	check("set: math only with three words",
 	      "set m pump on\nset e 5*2\nset y 1 + 2 + 3\nset z -5\nset w \"a  b\"\necho $m|$e|$y|$z|$w", 5,
 	      "[echo pump on|5*2|1 + 2 + 3|-5|a  b]");
-	check("set: a word that is not a number", "set x a + b\necho never", 5, "{-as line 1: not a number}");
+	check("set: a word that is not a number", "set x a + b\necho never", 5, "{t line 1: not a number}");
 	check("set: & | and negative %", "set f 0x0F & 6\nset g 0x80 | 1\nset h -7 % 3\nset k 1.5 + 1\necho $f $g $h $k",
 	      5, "[echo 6 129 -1 2.5]");
 	check("set: int32 wraps", "set i 2147483647\nset i $i + 1\necho $i", 5, "[echo -2147483648]");
@@ -966,7 +989,7 @@ static void test_syntax(void)
 	      "if $e == \"\"\necho empty\nend\nif \"$e\" == \"\"\necho quoted\nend",
 	      5, "[echo same][echo empty][echo quoted]");
 	check("words: an operator must be written", "set op ==\nif 1 $op 1\necho never\nend", 5,
-	      "{-as line 2: bad argument}");
+	      "{t line 2: bad argument}");
 
 	check("if else",
 	      "set x 5\nif $x > 3\necho big\nelse\necho small\nend\nif $x == 9\necho "
@@ -987,7 +1010,7 @@ static void test_syntax(void)
 	      "if 0x7F in 0x00..0x7F\necho c\nend\nif 1 == 1 and 2 == 3\necho bad\nend\n"
 	      "if 1 == 1 and 2 == 3 or 4 == 4\necho d\nend\nif 0 or 1\necho e\nend\nif 10 in 0..9\necho bad\nend",
 	      5, "[echo a][echo b][echo c][echo d][echo e]");
-	check("in needs a range", "if 1 in 0\necho never\nend", 5, "{-as line 1: bad argument}");
+	check("in needs a range", "if 1 in 0\necho never\nend", 5, "{t line 1: bad argument}");
 
 	check("case",
 	      "set n 0\nrepeat 5\nset n $n + 1\ncase $n\nof 1\necho one\nof 2 0x03\necho two-three\n"
@@ -997,8 +1020,8 @@ static void test_syntax(void)
 	      "[echo after]");
 	check("case: break from a loop", "set i 0\nwhile 1\nset i $i + 1\ncase $i\nof 3\nbreak\nend\nend\necho $i", 5,
 	      "[echo 3]");
-	check("of without case", "of 1", 5, "{-as line 1: of without case}");
-	check("else without if", "repeat 1\nelse\nend", 5, "{-as line 2: else without if}");
+	check("of without case", "of 1", 5, "{t line 1: of without case}");
+	check("else without if", "repeat 1\nelse\nend", 5, "{t line 2: else without if}");
 
 	check("nested if skip", "if 0\nif 1\necho a\nelse\necho b\nend\necho c\nelse\necho d\nend\necho e", 5,
 	      "[echo d][echo e]");
@@ -1023,7 +1046,7 @@ static void test_syntax(void)
 	check("result", "fail\necho $?\nok\necho $?", 5, "[fail][echo -1][ok][echo 0]");
 
 	check("get put", "get p pot\nset q $p * 4\nput led $q\necho $p", 5, "[led 2][echo 0.5]");
-	check("put needs a number", "put led $none", 5, "{-as line 1: not a number}");
+	check("put needs a number", "put led $none", 5, "{t line 1: not a number}");
 
 	check("read write files", "read t fa\nwrite fb $t\\n$?\necho $t", 5, "[echo hello file]");
 	expect("read write files: the copy", file_b, "hello file\n10");
@@ -1039,13 +1062,13 @@ static void test_syntax(void)
 	      "[echo child 7 child][echo parent 1]"); /* $0: its own task's name */
 	check("run in a loop (its label from the jump cache)", "repeat 3\nrun c c\nend\nwait 5\necho done\nexit\n:c\necho child",
 	      20, "[echo child][echo child][echo child][echo done]");
-	check("run: the label without a colon", "run c :c\n:c\necho a", 5, "{-as line 1: not found}");
+	check("run: the label without a colon", "run c :c\n:c\necho a", 5, "{t line 1: not found}");
 
 	check("exit", "echo a\nexit\necho b", 5, "[echo a]");
 	check("self kill", "echo a\nkill t\necho b", 5, "[echo a]");
 
 	check("arguments of a text script", "echo [$0] [$#] [$1]", 5, "[echo [t] [0] []]");
-	check("a variable name starts with a letter", "set 1 x", 5, "{-as line 1: bad variable}");
+	check("a variable name starts with a letter", "set 1 x", 5, "{t line 1: bad variable}");
 }
 
 static void test_files(void)
@@ -1084,18 +1107,18 @@ static void test_files(void)
 	check("last line in a loop", "repeat 2\nstate\nend", 5, "[held][held]");
 	check("last line kills the script", "echo a\nkill t", 5, "[echo a]");
 
-	check("errors", "set a 1 / 0\necho never", 5, "{-as line 1: divide by zero}");
-	check("modulo of a fraction", "set a 5 % 0.5\necho never", 5, "{-as line 1: divide by zero}");
-	check("error end", "echo a\n\n  # x\nend", 5, "[echo a]{-as line 4: end without block}");
-	check("error missing end", "if 0\necho a", 5, "{-as line 2: missing end}");
-	check("error label", "set a 1\ngoto nowhere\necho never", 5, "{-as line 2: not found}");
+	check("errors", "set a 1 / 0\necho never", 5, "{t line 1: divide by zero}");
+	check("modulo of a fraction", "set a 5 % 0.5\necho never", 5, "{t line 1: divide by zero}");
+	check("error end", "echo a\n\n  # x\nend", 5, "[echo a]{t line 4: end without block}");
+	check("error missing end", "if 0\necho a", 5, "{t line 2: missing end}");
+	check("error label", "set a 1\ngoto nowhere\necho never", 5, "{t line 2: not found}");
 
 	/* variables take heap one entry at a time, and only once they exist */
 	check("variables on the heap", "heap\nset a 1\nheap\nset b 2\nset a 3\nheap\necho $a $b", 5,
 	      "[heap][heap +32][heap +32][echo 3 2]");
 	check("variables, the most",
 	      "set a 1\nset b 2\nset c 3\nset d 4\nset e 5\nset f 6\nset g 7\nset h 8\nset i 9\necho $a$h$i", 5,
-	      "{-as line 9: bad variable}");
+	      "{t line 9: bad variable}");
 
 	/* a file is read a line at a time: a script larger than a small board's heap */
 	{
@@ -1117,7 +1140,7 @@ static void test_files(void)
 	snprintf(d, sizeof(d), "%u opens of the file for its ~190 line reads, %u left open", big_opens, open_files);
 	verify("as big file: one open a task call", big_opens > 0 && big_opens <= 20 && open_files == 0, d);
 	verify("as big file: its output",
-	       strcmp(out, "[heap][echo 7][echo big 3]{-as line 58: end without block}") == 0, out);
+	       strcmp(out, "[heap][echo 7][echo big 3]{big line 58: end without block}") == 0, out);
 	/* the state (with its jump cache) and the path: 64-bit pointers here (PIC24: docs/argscript.md) */
 	snprintf(d, sizeof(d), "%u B of heap for a %u B script", (unsigned)heap_peak, (unsigned)strlen(big_script));
 	verify("as big file: its heap", heap_peak <= 200, d);
@@ -1259,14 +1282,14 @@ static void test_port(void)
 	      5,
 	      "[hex 01 02 03 ff ff fe ff ff ff ff ff ff ff fb 3f c0 00 00 02 61 62][echo 21]"
 	      "[hex 01 02 03 04][hex][echo 0]");
-	check("send: a word that is not a number", "send /hex zoom", 5, "{-as line 1: not a number}");
+	check("send: a word that is not a number", "send /hex zoom", 5, "{t line 1: not a number}");
 
 	/* the answer overwrites the message */
 	reset();
 	msg(0, 'A', "05 06");
 	argscript_start("t", "recv /drn/193\ntake a u8\npack 0x85\ntake b u8\necho never");
 	run_tasks(5);
-	expect("take after pack: the message is gone", out, "{-as line 4: message gone}");
+	expect("take after pack: the message is gone", out, "{t line 4: message gone}");
 	verify("port: closed after an error", !port_open && port_closes == 1, "closed once");
 
 	/* over 160 bytes */
@@ -1274,7 +1297,7 @@ static void test_port(void)
 	msg(0, 'A', "01");
 	argscript_start("t", "recv /drn/193\nrepeat 20\npack str8:abcdefghij\nend\necho never");
 	run_tasks(5);
-	expect("pack: over 160 bytes", out, "{-as line 3: message too long}");
+	expect("pack: over 160 bytes", out, "{t line 3: message too long}");
 
 	/* an empty answer is refused by the port (a 0-byte write) */
 	reset();
@@ -1286,19 +1309,22 @@ static void test_port(void)
 
 	/* not a port, busy, one port only */
 	check("recv: no companion .N: a stream, its read fails", "recv /drn/194 5\necho $?", 10, "[echo -1]");
-	check("recv: N held by another", "recv /drn/195", 5, "{-as line 1: port busy}");
+	check("recv: N held by another", "recv /drn/195", 5, "{t line 1: port busy}");
 	reset();
 	msg(0, 'A', "01");
 	argscript_start("t", "recv /drn/193\nrecv /drn/195");
 	run_tasks(5);
-	expect("recv: one port per script", out, "{-as line 2: one port only}");
+	expect("recv: one port per script", out, "{t line 2: one port only}");
 
-	/* a server stopped by kill: its handle is the kernel's to close (VFS_FD_TASK=1), else it stays */
+	/* a server stopped by kill: the kernel closes its port (marked LETS_IOC_TASK; it stayed open
+	   until a reset before, board 2026-12-02), once */
 	reset();
+	port_closes = 0;
 	argscript_start("srv", "recv /drn/193");
 	argscript_start("t", "wait 5\nkill srv\nport");
 	run_tasks(10);
-	expect("kill: the port stays open without VFS_FD_TASK", out, "[port open]");
+	expect("kill: the port is closed", out, "[port closed]");
+	verify("kill: closed once", port_closes == 1, "once");
 	port_open = false;
 }
 
@@ -1324,10 +1350,10 @@ static void test_stream(void)
 	      "send /hex u16:$b", 5, "[hex 04 03]");
 	check("float: shortest text", "set a 0.1 * 3\nset b 1 / 3.0\nset c 2.892 * -980.562\necho $a $b $c", 5,
 	      "[echo 0.3 0.33333334 -2835.7854]");
-	check("send: an unknown type", "send /hex u24:5 sum9", 5, "{-as line 1: not a number}");
-	check("send: sum8 bad argument", "send /hex 1 sum8:x", 5, "{-as line 1: bad argument}");
+	check("send: an unknown type", "send /hex u24:5 sum9", 5, "{t line 1: not a number}");
+	check("send: sum8 bad argument", "send /hex 1 sum8:x", 5, "{t line 1: bad argument}");
 	check("pack: msg, the message after the answer's start", "send /hex 1 2 3 4\npack 9\nsend /hex msg", 5,
-	      "[hex 01 02 03 04]{-as line 3: message gone}");
+	      "[hex 01 02 03 04]{t line 3: message gone}");
 	reset();
 	msg(0, 'A', "00 01 02 03 04 05");
 	msg(0, 'B', "0a 0b 0c 0d 0e 0f");
@@ -1335,8 +1361,8 @@ static void test_stream(void)
 			     "recv /drn/193 0\nrepeat 26\npack 1 2 3 4 5 6\nend\npack msg:1");
 	run_tasks(5);
 	expect("pack: msg, msg:N, the answer grows over it", out,
-	       "[>A 80 04 05 00 01 02 03 04 05 07 02 03 04 05]{-as line 9: message gone}");
-	check("take: sum8 is not a field", "pack 1\ntake a sum8", 5, "{-as line 2: bad argument}");
+	       "[>A 80 04 05 00 01 02 03 04 05 07 02 03 04 05]{t line 9: message gone}");
+	check("take: sum8 is not a field", "pack 1\ntake a sum8", 5, "{t line 2: bad argument}");
 
 	/* loopback: what is sent comes back */
 	reset();

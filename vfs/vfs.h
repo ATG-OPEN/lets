@@ -212,7 +212,8 @@ int vfs_resolve(const char *path, vfs_path_t *p);
  * @brief Adds a node at @p path: how a driver makes its device.
  *
  * In /bin and /dev, and for a bare name, it is a plain node (in /dev when
- * it has a read or a write handler, else in /bin).
+ * it has a read or a write handler, else in /bin). A bare name that a plain
+ * node has already is refused (one name, one node).
  *
  * @return The node index, or -1.
  */

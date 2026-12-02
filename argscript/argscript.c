@@ -838,7 +838,7 @@ static int as_error(as_state_t *s, const char *msg)
 	for (s->pos = 0; s->pos < at && as_fetch(s); line++) {
 	}
 
-	printf("-as line %u: %s\n", line, msg);
+	printf("%s line %u: %s\n", as_tail(s, 0), line, msg); /* the script's name ($0), not "-as" */
 
 	return -1;
 }

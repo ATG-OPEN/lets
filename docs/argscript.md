@@ -561,7 +561,7 @@ Errors of commands go to `$?` and never stop a script. Errors of the script stop
 line number:
 
 ```text
--as line 12: missing end
+carrier line 12: missing end
 ```
 
 | Message | Cause |

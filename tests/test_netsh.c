@@ -448,6 +448,38 @@ static int checks_task(void *arg, uint64_t now)
 		LATER(200);
 	case 43:
 		CHECK(count("shell: this input has its shell") == 2 && (uint64_t)task_count() == t0);
+		/* 9: ls /dev with many nodes through the full way: each name once */
+		for (int i = 0; i < 20; i++) {
+			char name[16];
+
+			snprintf(name, sizeof(name), "node%02d", i);
+			CHECK(vfs_node_create(name, false, NULL, &app_dot) >= 0);
+		}
+		clear();
+		feed("ls /dev\nls -l /dev\n");
+		LATER(1500);
+	case 44:
+		CHECK(count("node07") == 2 && count("null") == 2 && ends("$ "));
+		/* a second node of a name is refused (a bare name finds only the first; ls showed both) */
+		CHECK(vfs_node_create("node07", false, NULL, &app_dot) < 0 && vfs_node_create("null", false, NULL, &sh) < 0);
+		clear();
+		feed("ls /dev\n");
+		LATER(500);
+	case 45:
+		CHECK(count("node07") == 1 && count("null") == 1);
+		/* `as` with nothing: its usage; a script's error names the script, not "-as" */
+		{
+			int fd = open("/tmp/bad", O_WRONLY | O_CREAT | O_TRUNC, 0);
+
+			CHECK(fd >= 0 && write(fd, "echo x\nend\n", 11) == 11);
+			close(fd);
+		}
+		clear();
+		feed("as\nas /tmp/bad\n");
+		LATER(300);
+	case 46:
+		CHECK(strstr(out_b, "usage: as FILE") != NULL && strstr(out_b, "bad line 2: end without block\n") != NULL);
+		CHECK(strstr(out_b, "-as") == NULL && ends("$ "));
 		fprintf(stderr, "netsh: %d checks, %d failed\n", checks, fails);
 		exit(fails ? 1 : 0);
 	}

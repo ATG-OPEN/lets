@@ -35,7 +35,7 @@ typedef struct {
 
 /**
  * @brief Creates node @p path ("/dev/x" or a plain name) with @p handlers, given @p args.
- * @return its index, or -1 (no free entry, a bad name).
+ * @return its index, or -1 (no free entry, a bad name, a plain node of that name already).
  */
 int vfs_node_create(const char *path, bool hidden, void *args, const vfs_handler_t *handlers);
 

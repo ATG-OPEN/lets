@@ -58,16 +58,16 @@ static void a_case(void)
 	      "case 2\nof 1\necho bad\nof 2\nif 0\necho bad\nelse\necho else\nend\necho tail\nof 3\necho bad\nelse\necho bad\nend",
 	      5, "[echo else][echo tail]");
 	check("case: no of at all", "case 1\nend\necho after", 5, "[echo after]");
-	check("case: missing end", "case 1\nof 2\necho x", 5, "{-as line 3: missing end}");
+	check("case: missing end", "case 1\nof 2\necho x", 5, "{t line 3: missing end}");
 	check("case: float of 1.0 matches 1", "case 1\nof 1.0\necho f\nend", 5, "[echo f]");
 	check("case: comments on case / of / else / end",
 	      "case 2   # the type\nof 1   # one\necho bad\nof 2   # two\necho two\nelse   # other\necho bad\nend   # done", 5,
 	      "[echo two]");
 	/* spec-silent: what an `else if` means inside a case, and an `of` after the else */
 	check("case: else if inside a case (spec-silent; behaves as plain else?)",
-	      "case 5\nof 1\necho one\nelse if 0\necho elseif-ran\nend", 5, "{-as line 4: else without if}");
+	      "case 5\nof 1\necho one\nelse if 0\necho elseif-ran\nend", 5, "{t line 4: else without if}");
 	check("case: of after else (spec-silent)", "case 5\nof 1\necho one\nelse\necho e\nof 5\necho five\nend", 5,
-	      "{-as line 6: of without case}");
+	      "{t line 6: of without case}");
 	check("case: in a loop, every round from the jump cache",
 	      "set i 0\nwhile $i < 6\nset i $i + 1\ncase $i\nof 1 3 5\necho odd\nof 2\necho two\nelse\necho $i\nend\nend",
 	      5, "[echo odd][echo two][echo odd][echo 4][echo odd][echo 6]");
@@ -85,7 +85,7 @@ static void a_elseif(void)
 	      "set a 2\nif $a == 1\necho one\nelse if $a == 2\nif 0\necho bad\nelse\necho inner\nend\necho two\nelse\necho bad\nend",
 	      5, "[echo inner][echo two]");
 	check("else if: a bad condition when reached", "if 0\necho a\nelse if 1 ==\necho b\nend", 5,
-	      "{-as line 3: bad argument}");
+	      "{t line 3: bad argument}");
 	{
 		char want[256] = "";
 		for (int n = 1; n <= 8; n++) {
@@ -99,8 +99,8 @@ static void a_elseif(void)
 		      5, want);
 	}
 	check("else if: a second plain else (spec-silent)", "if 0\necho a\nelse\necho b\nelse\necho c\nend", 5,
-	      "{-as line 5: else without if}");
-	check("if: no condition at all (spec-silent)", "if\necho never\nend\necho after", 5, "{-as line 1: bad argument}");
+	      "{t line 5: else without if}");
+	check("if: no condition at all (spec-silent)", "if\necho never\nend\necho after", 5, "{t line 1: bad argument}");
 }
 
 /* --------------------------- words and values --------------------------- */
@@ -112,7 +112,7 @@ static void a_words(void)
 	check("words: a value \"==\" is data, the written == the operator", "set o ==\nif $o == ==\necho yes\nend", 5,
 	      "[echo yes]");
 	check("words: a value \"and\" is data", "set a and\nif $a == and\necho yes\nend\nif 1 $a 1\necho bad\nend", 5,
-	      "[echo yes]{-as line 5: bad argument}");
+	      "[echo yes]{t line 5: bad argument}");
 	check("words: a value with # passes a shell line whole", "set h \"a # b\"\necho $h", 5, "[echo a # b]");
 	check("words: a value with blanks written to a node keeps them", "set s \"x  y\"\nwrite fb $s", 5, "");
 	expect("words: ... the node got", file_b, "x  y");
@@ -122,7 +122,7 @@ static void a_words(void)
 	chk_port("words: no second expansion of a value", "set k bad\nrecv /drn/193\ntake t text\necho $t\nif $t == \"$k\"\necho bad\nend",
 		 5, "[echo $k]");
 	check("words: quoted word with a reference inside", "set n 5\nset s \"n is $n\"\necho $s", 5, "[echo n is 5]");
-	check("words: math on a value with a blank", "set s \"1 2\"\nset x $s + 1", 5, "{-as line 2: not a number}");
+	check("words: math on a value with a blank", "set s \"1 2\"\nset x $s + 1", 5, "{t line 2: not a number}");
 	check("words: value from a variable that looks typed is still a pack item (spec-silent)",
 	      "set x u16:5\nsend /hex $x", 5, "[hex 00 05]");
 }
@@ -141,7 +141,7 @@ static void a_args(void)
 			 argv, 5, "[echo 2][echo empty2][echo z][echo two]");
 	}
 	chk_file("args: missing ones are empty, $? starts at 0", "echo [$3] [$?] $#\n", 0, NULL, 5, "[echo [] [0] 0]");
-	check("args: math on a missing argument stops", "set x $1 + 1", 5, "{-as line 1: not a number}");
+	check("args: math on a missing argument stops", "set x $1 + 1", 5, "{t line 1: not a number}");
 	check("args: $0 of a run child is its task (doc: the script's name, its task)",
 	      "run kid kid\nwait 5\nexit\n:kid\necho $0", 10, "[echo kid]");
 	{
@@ -186,14 +186,14 @@ static void a_math(void)
 	      5, "[echo 2147483647 100000000 1000000000]");
 	check("hex: upper X, letters, minus", "set a 0XfF + 0\nset b -0x10 + 0\nset c 0x10 - 0x20\necho $a $b $c", 5,
 	      "[echo 255 -16 -16]");
-	check("hex: 0x alone is no number", "set a 0x + 1", 5, "{-as line 1: not a number}");
-	check("hex: 0x1G is no number", "set a 0x1G + 1", 5, "{-as line 1: not a number}");
+	check("hex: 0x alone is no number", "set a 0x + 1", 5, "{t line 1: not a number}");
+	check("hex: 0x1G is no number", "set a 0x1G + 1", 5, "{t line 1: not a number}");
 	check("hex: 0xFFFFFFFF & 0xFF", "set a 0xFFFFFFFF & 0xFF\nset b -1 & 0xFF\necho $a $b", 5, "[echo 255 255]");
 	check("decimal: leading zero is not octal, + sign", "set a 010 + 0\nset b +5 + 1\necho $a $b", 5, "[echo 10 6]");
 	check("float: mixed", "set a 1 / 3.0\nset b 2.0 * 3\nset c 1e3 + 1\nset d 0.1 + 0.2\necho $a $b $c $d", 5,
 	      "[echo 0.3333333 6 1001 0.3]");
 	check("float: result whole again is int", "set a 2.5 * 2\nset b $a + 2147483640\necho $b", 5, "[echo 2147483645]");
-	check("float: / by 0.0", "set a 1 / 0.0", 5, "{-as line 1: divide by zero}");
+	check("float: / by 0.0", "set a 1 / 0.0", 5, "{t line 1: divide by zero}");
 	check("& |: flags", "set a 0x80 | 0x01\nset b 5 & 3\nset c 1.9 & 1\necho $a $b $c", 5, "[echo 129 1 1]");
 	check("itoa: zero, negative zero", "set a 0 - 0\nset b -0 + 0\necho $a $b", 5, "[echo 0 0]");
 	check("itoa: $? negative", "fail\necho $?", 5, "[fail][echo -1]");
@@ -211,13 +211,13 @@ static void a_math(void)
 /* -------------------------------- set ----------------------------------- */
 static void a_set(void)
 {
-	check("set: no name", "set", 5, "{-as line 1: bad variable}");
+	check("set: no name", "set", 5, "{t line 1: bad variable}");
 	check("set: name only is empty", "set x 3\nset x\necho [$x]", 5, "[echo []]");
-	check("set: 8-letter name", "set abcdefgh 1", 5, "{-as line 1: bad variable}");
+	check("set: 8-letter name", "set abcdefgh 1", 5, "{t line 1: bad variable}");
 	check("set: $abcdefgh is not $abcdefg (doc: 1 to 7 letters)", "set abcdefg 5\necho [$abcdefgh]", 5,
 	      "[echo []]");
 	check("set: _name", "set _a 1\necho $_a", 5, "[echo 1]");
-	check("set: + + + is an error", "set x + + +", 5, "{-as line 1: not a number}");
+	check("set: + + + is an error", "set x + + +", 5, "{t line 1: not a number}");
 	check("set: ** is text", "set x 1 ** 2\necho $x", 5, "[echo 1 ** 2]");
 	check("set: quoted operator is text", "set x 1 \"+\" 2\necho $x", 5, "[echo 1 + 2]");
 	check("set: text cut at 23", "set x 123456789012345678901234567890\necho $x", 5,
@@ -234,13 +234,13 @@ static void a_logic(void)
 	check("in: out of range, reversed, empty, text",
 	      "if 3 in 0..2 or 1 in 5..1 or $e in 0..9 or abc in 0..9\necho bad\nelse\necho none\nend", 5, "[echo none]");
 	check("in: range from a variable", "set r 0..2\nif 1 in $r\necho yes\nend", 5, "[echo yes]");
-	check("in: no range word", "if 1 in\necho bad\nend", 5, "{-as line 1: bad argument}");
-	check("in: bad LO", "if 1 in x..2\necho bad\nend", 5, "{-as line 1: bad argument}");
+	check("in: no range word", "if 1 in\necho bad\nend", 5, "{t line 1: bad argument}");
+	check("in: bad LO", "if 1 in x..2\necho bad\nend", 5, "{t line 1: bad argument}");
 	check("and/or: left to right, no precedence", "if 1 or 0 and 0\necho bad\nelse\necho lr\nend", 5, "[echo lr]");
 	check("and/or: 0 and 1 or 1", "if 0 and 1 or 1\necho yes\nend", 5, "[echo yes]");
 	check("and/or: four terms (16 words a line)", "if 1 == 1 and 2 > 1 or 0 and 5 in 1..9\necho yes\nend", 5, "[echo yes]");
-	check("and/or: trailing and", "if 1 and\necho bad\nend", 5, "{-as line 1: bad argument}");
-	check("and/or: two terms without and", "if 1 1\necho bad\nend", 5, "{-as line 1: bad argument}");
+	check("and/or: trailing and", "if 1 and\necho bad\nend", 5, "{t line 1: bad argument}");
+	check("and/or: two terms without and", "if 1 1\necho bad\nend", 5, "{t line 1: bad argument}");
 	check("and/or: while with and", "set i 0\nset j 0\nwhile $i < 5 and $j < 3\nset i $i + 1\nset j $j + 1\nend\necho $i $j",
 	      5, "[echo 3 3]");
 	check("and/or: truth terms", "set x 1\nset y 0\nif $x and $y\necho bad\nend\nif $x or $y\necho or\nend", 5,
@@ -251,13 +251,13 @@ static void a_logic(void)
 static void a_labels(void)
 {
 	check("label: :a is not :ab", "goto a\n:ab\necho ab\n:a\necho a", 5, "[echo a]");
-	check("label: goto :name is not found (one spelling, spec 8)", "goto :a\n:a\necho a", 5, "{-as line 1: not found}");
+	check("label: goto :name is not found (one spelling, spec 8)", "goto :a\n:a\necho a", 5, "{t line 1: not found}");
 	check("label: goto out of nested loops, then a loop works",
 	      "repeat 2\nwhile 1\nif 1\ngoto out\nend\nend\nend\n:out\nrepeat 2\necho r\nend", 5, "[echo r][echo r]");
 	check("label: goto into a skipped block", "goto in\nif 0\n:in\necho in\nend", 5,
-	      "[echo in]{-as line 5: end without block}");
+	      "[echo in]{t line 5: end without block}");
 	check("label: run with a label from a variable", "set l kid\nrun k $l\nwait 3\nexit\n:kid\necho kid", 10, "[echo kid]");
-	check("label: run to a missing label", "run k nowhere", 5, "{-as line 1: not found}");
+	check("label: run to a missing label", "run k nowhere", 5, "{t line 1: not found}");
 	check("label: goto in a loop many times (cache)",
 	      "set n 0\n:top\nset n $n + 1\nif $n < 50\ngoto top\nend\necho $n", 20, "[echo 50]");
 }
@@ -326,15 +326,15 @@ static void a_port(void)
 	/* a line over 95 characters is cut silently: here u16:1234 becomes u16:123 */
 	check("long line: a cut send line must not send other data",
 	      "send /hex str8:am.atg.pelco u16:0x0100 u8:1 str8:Camera str8:abcdefghijklmnopqrstuvwxyz u16:1234", 5,
-	      "{-as line 1: line too long}");
+	      "{t line 1: line too long}");
 	check("pack: str8 with a blank (quoted, from a variable)", "set s \"a b\"\nsend /hex \"str8:a b\" str8:$s str8:", 5,
 	      "[hex 03 61 20 62 03 61 20 62 00]");
-	check("pack: unknown type", "send /hex u24:5", 5, "{-as line 1: not a number}");
-	check("pack: word / text are take only", "send /hex word:x", 5, "{-as line 1: bad argument}");
+	check("pack: unknown type", "send /hex u24:5", 5, "{t line 1: not a number}");
+	check("pack: word / text are take only", "send /hex word:x", 5, "{t line 1: bad argument}");
 	check("pack: exactly 160 bytes ok, 161 too long",
 	      "repeat 16\npack u32:1 u32:2 u16:3\nend\nsend /hex\necho $?\nrepeat 16\npack u32:1 u32:2 u16:3\nend\npack 1",
 	      5, NULL);
-	verify("pack: 160 ok then 161 too long", strstr(out, "[echo 160]{-as line 9: message too long}") != NULL, out);
+	verify("pack: 160 ok then 161 too long", strstr(out, "[echo 160]{t line 9: message too long}") != NULL, out);
 
 	/* the one-buffer rule */
 	reset();
@@ -343,7 +343,7 @@ static void a_port(void)
 	chk_port("one buffer: take after send is gone; the next recv brings a message again",
 		 "recv /drn/193\ntake a u8\nsend /drn/193 0x85\nrecv /drn/193\ntake b u8\necho $a $b\nsend /drn/193 0x87\n"
 		 "take c u8",
-		 5, "[>A 85][echo 5 7][>B 87]{-as line 8: message gone}");
+		 5, "[>A 85][echo 5 7][>B 87]{t line 8: message gone}");
 
 	reset();
 	msg(0, 'A', "09");
@@ -375,7 +375,7 @@ static void a_port(void)
 	/* port closing */
 	reset();
 	msg(0, 'A', "01");
-	chk_port("close: at an error", "recv /drn/193\nset x a + 1", 5, "{-as line 2: not a number}");
+	chk_port("close: at an error", "recv /drn/193\nset x a + 1", 5, "{t line 2: not a number}");
 	verify("close: at an error, closed", !port_open, "closed");
 	reset();
 	msg(0, 'A', "01");
