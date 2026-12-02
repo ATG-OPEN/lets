@@ -208,7 +208,7 @@ static void m_noise(void *ctx, uint8_t *buf, unsigned int n)
 	buf[0] = (uint8_t)noise_n; /* poor noise: the counter must still make every nonce new */
 }
 
-static const ft_ops_t ops = {m_stat, m_entry, m_read, m_write, m_remove, m_rename, m_mac, m_noise, 15};
+static const ft_ops_t ops = {m_stat, m_entry, m_read, m_write, m_remove, m_rename, m_mac, m_noise, 15, NULL, NULL, NULL};
 
 /* ------------------------------ requests ------------------------------ */
 

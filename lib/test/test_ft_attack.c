@@ -223,7 +223,7 @@ static void o_noise(void *c, uint8_t *b, unsigned int n)
 	(void)noise_ctr;
 }
 
-static const ft_ops_t ops = {o_stat, o_entry, o_read, o_write, o_remove, o_rename, o_mac, o_noise, 0};
+static const ft_ops_t ops = {o_stat, o_entry, o_read, o_write, o_remove, o_rename, o_mac, o_noise, 0, NULL, NULL, NULL};
 
 /* ------------------------------ a client ------------------------------ */
 
