@@ -59,7 +59,8 @@ void shell_wait_key(task_t *t, char key);
 
 /**
  * @brief The `passwd` command: passwd WORD, in the startup script, locks every shell
- *        until WORD is given on its input; `passwd -` switches the password off.
+ *        until WORD is given on its input; `passwd -` switches the password off. A WORD
+ *        starting with '-' (`passwd -h`) or an empty one prints the usage and changes nothing.
  *
  * **A default is built in: SHELL_PASSWORD_DEFAULT, "123456".** It is known to everyone:
  * set your own with `passwd WORD` in the startup script (or build with

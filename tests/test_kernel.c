@@ -467,6 +467,10 @@ static int checks(void *args, uint64_t t)
 
 		/* passwd: a link gets "Password:" and runs nothing until the word came on it */
 		CHECK(system("passwd a b") == -1 && system("passwd s3cret") == 0);
+		/* an option or an empty word is never the password: usage, nothing changed (board
+		   2026-12-02: `passwd -h` made the password "-h") */
+		CHECK(system("passwd -h") == -1 && system("passwd --") == -1 && system("passwd -x1") == -1 &&
+		      system("passwd \"\"") == -1);
 		CHECK(system("std qa") == 0);
 		sink_len = 0;
 		sink[0] = '\0';

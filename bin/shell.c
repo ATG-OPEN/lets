@@ -262,8 +262,9 @@ static void shell_password_default(void)
 
 int shell_passwd(void *args, int argc, char *argv[])
 {
-	if (argc != 2) {
-		printf("usage: passwd WORD | passwd -\n");
+	/* an option (`passwd -h`) or an empty word is never taken as the password */
+	if (argc != 2 || argv[1][0] == '\0' || (argv[1][0] == '-' && argv[1][1] != '\0')) {
+		printf("usage: passwd WORD | passwd -   (WORD not starting with '-')\n");
 		return -1;
 	}
 
