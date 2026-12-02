@@ -103,7 +103,8 @@ in the inactive partition, or nothing.
 So a file transfer (ft, port 224) must treat a device node as a device, not as a file:
 write in place, from offset 0, in order; no temporary file and no rename; no resume at an offset
 (start again from 0); the CRC or SHA of the transfer as it does, and `update /dev/fw` checks the
-image's own SHA-256 again from the flash. `dcp fw.img NODE:/dev/fw`, then `update /dev/fw` on the
+image's own SHA-256 again from the flash. LETS's ft does so (docs/ft.md "Writing a device node",
+tests/test_ft_fw.c). `dcp fw.img NODE:/dev/fw`, then `update /dev/fw` on the
 node's shell.
 
 ## The board's part

@@ -170,7 +170,9 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   range (/cfg, /boot) -> BOOTSWP -> on trial -> after `confirm_s` (60) s or `update -c` the new
   firmware programs its FBTSEQ = other - 1 (0xFFE first). A reset on trial boots the old one.
   `fwup_initialize(&layout)` (info page, carried range, confirm_s). Needs `lib/sha256.c`. Docs:
-  docs/fwup.md (also: how ft must write a device node: in place, from 0, no temp/rename).
+  docs/fwup.md (also: how ft must write a device node: in place, from 0, no temp/rename; ft does
+  since 2026-12-02: `ft_ops_t.dev_open/dev_write/dev_close`, `tests/test_ft_fw.c` streams an image
+  through ft into /dev/fw on the chip model and updates from it).
   Host test `tests/test_fwup.c` (a model of both partitions, power loss in each of 3,556 flash
   operations) and `tests/test_fwup_attack.c` (segments past the partition, header fuzz into
   /dev/fw). The header is acted on before its SHA-256 on /dev/fw: every bound in fw_check must

@@ -22,6 +22,9 @@
  * Writes: each WRITE opens the temporary file, writes at its end and closes it, so what was
  * answered is in the file system after a reset (tfs commits the size at close) and the transfer
  * resumes there. CLOSE renames the temporary file over the target (tfs_rename(): one step).
+ * A device node (stat: a character or block device, e.g. the firmware update's /dev/fw) is
+ * written in place instead: opened once at OPEN, each WRITE the next bytes, closed at CLOSE
+ * (docs/fwup.md: from offset 0, no temporary file, no rename, no resume).
  *
  * The board registers it: LETS_COMMAND(ft_main) ... vfs_register_app("ft", LETS_COMMAND_OF(ft_main)).
  * RAM: about 560 B of heap on a DRN port, 830 B on a tty (byte8's buffer), while it runs.
@@ -56,6 +59,7 @@ typedef struct {
 	int fd;				  /* the node: tty or N */
 	int dot;			  /* .N, -1 on a tty */
 	byte8_t *link;			  /* byte8 state, on a tty */
+	int dev;			  /* the device being written in place, -1 none */
 	char free_dir[FT_PATH_MAX];	  /* -f, normalized */
 	char peer[FT_PEER_MAX];		  /* the sender of the message being answered */
 	uint8_t req[FT_MSG_MAX];
@@ -195,6 +199,42 @@ static int ftd_rename(void *ctx, const char *from, const char *to)
 	return rename(from, to);
 }
 
+/* a device node is written in place (docs/fwup.md "/dev/fw and a file transfer") */
+static int ftd_dev_open(void *ctx, const char *path)
+{
+	ftd_t *s = ctx;
+	struct stat st;
+
+	if (stat(path, &st) < 0 || !(S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode))) {
+		return 0;
+	}
+
+	if (s->dev >= 0) {
+		close(s->dev);
+	}
+
+	s->dev = open(path, O_WRONLY, 0);
+
+	return (s->dev >= 0) ? 1 : -1;
+}
+
+static int ftd_dev_write(void *ctx, const void *buf, unsigned int n)
+{
+	ftd_t *s = ctx;
+
+	return (s->dev >= 0) ? write(s->dev, (void *)buf, n) : -1;
+}
+
+static int ftd_dev_close(void *ctx)
+{
+	ftd_t *s = ctx;
+	int r = (s->dev >= 0) ? close(s->dev) : -1;
+
+	s->dev = -1;
+
+	return r;
+}
+
 static int ftd_mac(void *ctx, const uint8_t *msg, unsigned int n, uint8_t *mac)
 {
 	(void)ctx;
@@ -231,6 +271,9 @@ static const ft_ops_t ftd_ops = {
 	.mac = ftd_mac,
 	.noise = ftd_noise,
 	.name_max = LETS_NAME_MAX - 1u,
+	.dev_open = ftd_dev_open,
+	.dev_write = ftd_dev_write,
+	.dev_close = ftd_dev_close,
 };
 
 /* ------------------------------- the task ------------------------------- */
@@ -334,6 +377,7 @@ int ft_main(int argc, char *argv[])
 	memset(s, 0, sizeof(*s));
 	s->dot = -1;
 	s->fd = -1;
+	s->dev = -1;
 
 	if (free_dir[0] != '\0' && ft_path(free_dir, (unsigned int)strlen(free_dir), s->free_dir) < 0) {
 		free(s);

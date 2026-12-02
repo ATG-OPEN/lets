@@ -80,6 +80,28 @@ so on tfs (15-character names) every name works. A target name longer than the f
 (`ft_ops_t.name_max`; `opt/ft.c`: `LETS_NAME_MAX - 1` = 15) is refused at OPEN with 4 (bad path or
 too long), before any data is sent, so no temporary file is left behind.
 
+## Writing a device node (/dev/fw)
+
+A path that is a device node (stat: a character or block device, such as the firmware update's
+`/dev/fw`) is not a file: ft writes it **in place** (the rule of docs/fwup.md "/dev/fw and a file
+transfer"). OPEN opens the device for writing at once (`/dev/fw` starts a new image there) and
+answers 0 bytes done: there is no resume, a client that was cut off streams again from 0. Each
+WRITE is the next bytes, in order (an offset already written is only answered again, another one
+is 4). CLOSE closes the device and compares the CRC-32 of the bytes written with OPEN's: 5 when it
+differs or the size is short (what was written stays written: a device has no temporary file to
+delete; `update /dev/fw` checks the image's own SHA-256 anyway). No temporary file and no rename,
+ever. A LOGOUT, another peer or 10 minutes idle close the device early: `/dev/fw` then holds no
+image and `update /dev/fw` refuses. A device needs LOGIN as any path outside the free directory.
+
+```
+dcp build/drn-v2-pic24m.img NODE:/dev/fw     # then on NODE's shell: update /dev/fw
+```
+
+The glue gives three optional operations for it (`ft_ops_t.dev_open`, `dev_write`, `dev_close`;
+NULL: every path is a file); `opt/ft.c` keeps the device's descriptor between OPEN and CLOSE.
+Tested by `tests/test_ft_fw.c`: an image through ft into `/dev/fw` on the chip model of
+`tests/test_fwup.c`, a wrong CRC, a stream cut short, busy, no resume, then `update /dev/fw`.
+
 ## The free directory on a board
 
 tfs is flat and LETS cannot mount inside another mount, so `/cfg/user` cannot exist when `/cfg`

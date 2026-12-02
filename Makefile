@@ -140,12 +140,16 @@ build/test_fwup: tests/test_fwup.c opt/fwup.c opt/fwup.h lib/sha256.c lib/sha256
 build/test_fwup_attack: tests/test_fwup_attack.c tests/test_fwup.c opt/fwup.c opt/fwup.h lib/sha256.c lib/sha256.h $(VFS) | build
 	$(CC) $(CFLAGS) -w $(SAN) $(PRELUDE) tests/test_fwup_attack.c opt/fwup.c lib/sha256.c $(VFS) -o $@
 
+# ft into /dev/fw: an image streamed by ft (a device node: in place, no temporary file) and updated
+build/test_ft_fw: tests/test_ft_fw.c tests/test_fwup.c opt/fwup.c opt/fwup.h $(VFS) $(FT) lib/ft.h lib/sha256.h | build
+	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DSHELL_PASSWORD_HMAC=1 tests/test_ft_fw.c opt/fwup.c $(VFS) $(FT) -o $@
+
 LIBS    = $(wildcard lib/*.c) $(wildcard opt/*.c)
 
 libs: | build
 	for f in $(LIBS); do $(CC) $(CFLAGS) $(PRELUDE) -Werror -c $$f -o build/$$(basename $$f .c).o || exit 1; done
 
-test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_pin build/test_core_attack build/test_ft build/test_ft_nohmac build/test_ft_attack build/test_fwup build/test_fwup_attack libs
+test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_pin build/test_core_attack build/test_ft build/test_ft_nohmac build/test_ft_attack build/test_fwup build/test_fwup_attack build/test_ft_fw libs
 	./build/test_kernel
 	./build/test_storage
 	./build/test_sleep
@@ -166,6 +170,7 @@ test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build
 	./build/test_ft_attack
 	./build/test_fwup
 	./build/test_fwup_attack
+	./build/test_ft_fw
 	$(CC) $(CFLAGS) $(PRELUDE) -Werror -fsyntax-only -DTTY_PORTS=2 -DTTY_DPX_AUTO=0 -Itests/pic24 port/pic24/tty.c
 	for f in $(KERNEL); do $(CC) $(CFLAGS) $(NOFS) $(PRELUDE) -Werror -fsyntax-only -DVFS_PROC=0 -DVFS_POLL=0 -DBIN_DATE=0 -DBIN_TOP=0 -DBIN_FILES=0 $$f || exit 1; done
 	$(MAKE) -C lib/test

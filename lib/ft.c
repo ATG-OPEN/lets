@@ -128,12 +128,23 @@ void ft_init(ft_t *ft, const ft_ops_t *ops, void *ctx, const char *free_dir)
 	ft->free_dir = (free_dir != NULL) ? free_dir : "";
 }
 
+/* the open write ends; a device is closed (its write is not finished: /dev/fw keeps no image) */
+static void ft_drop(ft_t *ft)
+{
+	if (ft->handle != 0 && ft->dev) {
+		ft->ops->dev_close(ft->ctx);
+	}
+
+	ft->dev = 0;
+	ft->handle = 0;
+}
+
 /* the login, the nonce and the open write end (the temporary file stays) */
 static void ft_end(ft_t *ft)
 {
 	ft->logged = 0;
 	ft->nonce_ok = 0;
-	ft->handle = 0;
+	ft_drop(ft);
 }
 
 /* a path under the free directory: @self, the free directory itself counts too */
@@ -403,6 +414,32 @@ static int ft_open(ft_t *ft, const char *path, uint32_t size, uint32_t crc, uint
 		return ft_status(a, FT_BAD_PATH);
 	}
 
+	/* a device node: written in place from 0 (no temporary file, rename or resume) */
+	int dev = (ft->ops->dev_open != NULL) ? ft->ops->dev_open(ft->ctx, path) : 0;
+
+	if (dev < 0) {
+		return ft_status(a, FT_IO);
+	}
+
+	if (dev == 1) {
+		if (++ft->handles == 0) {
+			ft->handles = 1;
+		}
+
+		ft->handle = ft->handles;
+		ft->size = size;
+		ft->crc = crc;
+		ft->done = 0;
+		ft->dev = 1;
+		ft->dev_crc = 0;
+		strcpy(ft->target, path);
+		a[1] = FT_OK;
+		a[2] = ft->handle;
+		put32(a + 3, 0);
+
+		return 7;
+	}
+
 	if (ft->ops->stat(ft->ctx, path, &kind, &have) == 0 && kind != FT_KIND_FILE) {
 		return ft_status(a, FT_BAD_PATH);
 	}
@@ -464,9 +501,17 @@ static int ft_write(ft_t *ft, uint8_t handle, uint32_t offset, const uint8_t *da
 		if (offset != ft->done || k > FT_DATA_MAX || k > ft->size - ft->done) {
 			status = FT_BAD_PATH;
 		} else if (k > 0) {
-			ft_temp_path(ft->target, ft->size, ft->crc, temp);
+			int r;
 
-			int r = ft->ops->write(ft->ctx, temp, offset, data, k);
+			if (ft->dev) {
+				r = ft->ops->dev_write(ft->ctx, data, k);
+				if (r > 0) {
+					ft->dev_crc = ft_crc32(ft->dev_crc, data, (unsigned int)r);
+				}
+			} else {
+				ft_temp_path(ft->target, ft->size, ft->crc, temp);
+				r = ft->ops->write(ft->ctx, temp, offset, data, k);
+			}
 
 			if (r < 0) {
 				status = FT_IO;
@@ -491,6 +536,19 @@ static int ft_close(ft_t *ft, uint8_t handle, uint8_t *a)
 
 	if (handle == 0 || handle != ft->handle) {
 		return ft_status(a, FT_NOT_FOUND);
+	}
+
+	if (ft->dev) {
+		/* a device: what was written stays written; the CRC says whether it was all of it */
+		int closed = ft->ops->dev_close(ft->ctx);
+
+		ft->dev = 0;
+		ft->handle = 0;
+		if (ft->done != ft->size || ft->dev_crc != ft->crc) {
+			return ft_status(a, FT_CRC);
+		}
+
+		return ft_status(a, (closed < 0) ? FT_IO : FT_OK);
 	}
 
 	ft->handle = 0;

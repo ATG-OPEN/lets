@@ -17,6 +17,10 @@
  * of the target path, its size and its CRC: a resume finds it by name), and replaces the target
  * with one rename when the CRC-32 of the whole temporary file is right.
  *
+ * A device node (ft_ops_t.dev_open says which: a firmware partition `/dev/fw`, a tty) is written
+ * in place instead: from byte 0, in order, no temporary file, no rename, no resume (OPEN answers
+ * 0 done: the client starts again from 0); CLOSE compares the CRC-32 of the bytes written.
+ *
  * The glue (a LETS program, a Linux program, a phone) gives the file operations (ft_ops_t),
  * calls ft_request() for each message with the sender (the peer) and the time, and sends the
  * answer back to that sender:
@@ -126,6 +130,17 @@ typedef struct {
 	 * (LETS: LETS_NAME_MAX - 1 = 15).
 	 */
 	unsigned int name_max;
+	/**
+	 * Optional (NULL: every path is a file). Opens @p path for an in-place write from its byte 0
+	 * when it is a device node (the firmware update's /dev/fw: it must not get a temporary file,
+	 * a rename or a resume). @return 1 a device, open now; 0 not a device (written as a file);
+	 * -1 a device that does not open.
+	 */
+	int (*dev_open)(void *ctx, const char *path);
+	/** The next @p n bytes to the open device. @return bytes written, -1 on an error. */
+	int (*dev_write)(void *ctx, const void *buf, unsigned int n);
+	/** Closes the open device. @return 0, -1 when its close failed (a device that checks there). */
+	int (*dev_close)(void *ctx);
 } ft_ops_t;
 
 /** The server's state: zeroed by ft_init(), then only ft_request() changes it. */
@@ -146,7 +161,9 @@ typedef struct {
 	uint8_t handles;	 /**< The last handle given. */
 	uint32_t size;		 /**< The open write: the target's size... */
 	uint32_t crc;		 /**< ... its CRC-32 ... */
-	uint32_t done;		 /**< ... and the bytes in the temporary file. */
+	uint32_t done;		 /**< ... and the bytes in the temporary file (or the device). */
+	uint8_t dev;		 /**< 1: the open write is a device, written in place. */
+	uint32_t dev_crc;	 /**< The CRC-32 of the bytes written to it so far. */
 	char target[FT_PATH_MAX]; /**< The open write's target. */
 } ft_t;
 
