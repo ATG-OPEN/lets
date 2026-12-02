@@ -617,7 +617,11 @@ int argscript_execute(void *args, int argc, char *argv[]);
 
 The `as FILE [ARGS]` command (register it under any name with `vfs_register_app()`): the task is
 named after the file. It is also the interpreter of vfs (`vfs_interpreter_set()`), which calls it
-with `{"exec", path, name}`.
+with `{"exec", path, name}`. Typed in a shell (also netsh) it runs in the foreground: the script's
+output comes on the session and the prompt after the script's end; Ctrl-C (and the session's end)
+stops it. `as FILE &` (the shell's `&`: any command ending in ` &`) runs it in the background, as a
+server is started. From an rc file or a script nothing waits: `as /cfg/carrier` in /boot/rc2 is a
+background task as before. `as` with no file prints its usage.
 
 ### Sizes
 

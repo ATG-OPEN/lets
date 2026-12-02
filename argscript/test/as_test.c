@@ -279,6 +279,12 @@ static void deliver(void)
 }
 
 /* fd 25 (the SPI node) has no poll handler: always ready */
+/* the shell's wait for a typed `as` (bin/shell.c): no shell here */
+void shell_wait(task_t *t)
+{
+	(void)t;
+}
+
 /* LETS_IOC_TASK: the kernel would close it at the script's end; nothing to do here */
 int t_ioctl(int fd, unsigned long request, ...)
 {

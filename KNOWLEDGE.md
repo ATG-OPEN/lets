@@ -102,7 +102,9 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   remembers its opener); with 0 only what a task marked `ioctl(fd, LETS_IOC_TASK)` (ArgScript's
   port and stream node; +1 B RAM a handle). Off by default because a command may open a handle and hand it to a task
   it starts; the whole host suite passes with it on. Floor build +117 B, +16 B RAM.
-- **Shell:** `std [-t] NODE` moves the shell (terminal or link mode), `;` separates commands,
+- **Shell:** `std [-t] NODE` moves the shell (terminal or link mode), `;` separates commands, a
+  command ending in ` &` runs without the shell waiting for its task (2026-12-02; `as FILE` typed
+  waits for the script, `as FILE &` does not),
   redirection `<` `>`; commands `ls cd cat echo top kill mv touch rm cp mount df date uptime passwd
   reboot ...`; password asked once per input stream, again after `vfs_peer_new()`; default
   `123456` (`SHELL_PASSWORD_DEFAULT`), `passwd WORD` / `passwd -` in `/boot/rc`; `logout` locks the

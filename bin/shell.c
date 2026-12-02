@@ -500,9 +500,28 @@ int shell_password_mac(const void *msg, unsigned int n, uint8_t *mac)
 }
 #endif
 
+/* a command ending in " &" (not "&&"): the '&' goes, and the shell waits for no task it starts */
+static bool shell_background(char *command)
+{
+	size_t n = strlen(command);
+
+	while (n > 0 && command[n - 1] == ' ') {
+		n--;
+	}
+
+	if (n == 0 || command[n - 1] != '&' || (n > 1 && command[n - 2] != ' ')) {
+		return false;
+	}
+
+	command[n - 1] = '\0';
+
+	return true;
+}
+
 /*
  * Runs a line typed here: commands split by ';' (not in quotes) run one after the other before
  * the shell reads again, so `link ... ttyS0; std port` hands a tty over with nothing read between.
+ * A command ending in " &" runs in the background: the shell does not wait for its task (`as FILE &`).
  */
 static void shell_run(char *line)
 {
@@ -528,7 +547,9 @@ static void shell_run(char *line)
 			}
 		}
 
+		shell_typed = shell_background(command) ? NULL : shell;
 		system(command);
+		shell_typed = shell;
 	}
 
 	shell_typed = NULL;

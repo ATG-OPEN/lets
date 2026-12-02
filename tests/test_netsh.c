@@ -19,6 +19,8 @@
 #include "../vfs/vfs.h"
 #include "../argscript/argscript.h"
 
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -396,6 +398,49 @@ static int checks_task(void *arg, uint64_t now)
 	case 35:
 		/* the next owner got it, and its normal end closes it once */
 		CHECK(!running("srv2") && port_holders == 0 && port_closes == 2 && fds_used() == (int)t0);
+
+		/* 7: `as FILE` typed: its output on the session, the prompt after it; `as FILE &` at once */
+		{
+			int fd = open("/tmp/s1", O_WRONLY | O_CREAT | O_TRUNC, 0);
+
+			CHECK(fd >= 0 && write(fd, "echo one\nwait 300\necho two\n", 28) == 28);
+			close(fd);
+			fd = open("/tmp/s2", O_WRONLY | O_CREAT | O_TRUNC, 0);
+			CHECK(fd >= 0 && write(fd, "while 1\nwait 100\nend\n", 22) == 22);
+			close(fd);
+		}
+		clear();
+		feed("as /tmp/s1\n");
+		LATER(150);
+	case 36:
+		CHECK(strstr(out_b, "one\n") && !ends("$ ") && running("s1"));
+		LATER(400);
+	case 37:
+		CHECK(!running("s1") && strstr(out_b, "one\ntwo\n/$ ") != NULL);
+		clear();
+		feed("as /tmp/s1 &\n");
+		LATER(150);
+	case 38:
+		CHECK(strstr(out_b, "/$ ") != NULL && running("s1"));
+		LATER(400);
+	case 39:
+		CHECK(!running("s1") && strstr(out_b, "two\n") != NULL);
+		/* a script that never ends: Ctrl-C stops it */
+		clear();
+		feed("as /tmp/s2\n");
+		LATER(300);
+	case 40:
+		CHECK(running("s2") && !ends("$ "));
+		feed("\x03");
+		LATER(100);
+	case 41:
+		CHECK(!running("s2") && ends("/$ "));
+		/* `&` of any command; a word ending in '&' is not it */
+		clear();
+		feed("echo a& ; echo b &\n");
+		LATER(100);
+	case 42:
+		CHECK(strstr(out_b, "a&\nb\n/$ ") != NULL);
 		fprintf(stderr, "netsh: %d checks, %d failed\n", checks, fails);
 		exit(fails ? 1 : 0);
 	}
@@ -408,6 +453,8 @@ int main(void)
 	CHECK(vfs_initialize() == 0);
 	shell_initialize();
 	vfs_bin_initialize();
+	vfs_register_app("as", argscript_execute);
+	vfs_interpreter_set(argscript_execute);
 	task_create("checks", checks_task, NULL);
 	tasks_start();
 	return 1;

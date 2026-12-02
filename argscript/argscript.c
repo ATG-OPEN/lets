@@ -2067,6 +2067,8 @@ static int as_task(void *args, uint64_t system_time)
  * made whole with the working directory now: a `cd` in the script does not move its file.
  * `name` is $0, argv[0..argc) are $1...
  */
+static task_t *as_started; /* the task as_new() made last */
+
 static int as_new(const char *name, as_reader_t read, const char *src, const char *path, int argc,
 		  char *const argv[])
 {
@@ -2113,7 +2115,9 @@ static int as_new(const char *name, as_reader_t read, const char *src, const cha
 		strcpy(p, argv[i]);
 	}
 
-	if (task_create(name, as_task, s) == NULL) {
+	as_started = task_create(name, as_task, s);
+
+	if (as_started == NULL) {
 		free(s);
 		return -1;
 	}
@@ -2172,14 +2176,11 @@ int argscript_execute(void *args, int argc, char *argv[])
 {
 	(void)args;
 
-	if (argc < 2) {
-		printf("bad argument\n");
-		return -1;
-	}
-
-	if (strcmp(argv[1], "-help") == 0) {
-		printf("as FILE [ARGS]   run the script in FILE, ARGS as $1..$9\n");
-		return 0;
+	if (argc < 2 || argv[1][0] == '-') {
+		/* one constant text (XC16: puts) */
+		printf("usage: as FILE [ARGS] [&]   the script in FILE, ARGS as $1..$9; typed in a shell "
+		       "it runs before the next prompt (Ctrl-C stops it), with & in the background\n");
+		return (argc == 2 && strcmp(argv[1], "-help") == 0) ? 0 : -1;
 	}
 
 	/* vfs runs a script as a command with {"exec", path, name}; `as FILE ARGS` names the task
@@ -2188,5 +2189,13 @@ int argscript_execute(void *args, int argc, char *argv[])
 	int first = (strcmp(argv[0], "exec") == 0 && argc >= 3) ? 3 : 2;
 	const char *name = (first == 3) ? argv[2] : (b == NULL) ? argv[1] : b + 1;
 
-	return argscript_run(name, argv[1], argc - first, argv + first);
+	if (argscript_run(name, argv[1], argc - first, argv + first) < 0) {
+		return -1;
+	}
+
+	/* typed in a shell: the prompt after the script, its output on the session (netsh lost it
+	   behind the prompt); from rc or a script nothing waits, nor with `as FILE &` */
+	shell_wait(as_started);
+
+	return 0;
 }
