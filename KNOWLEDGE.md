@@ -140,7 +140,9 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   `fwup_initialize(&layout)` (info page, carried range, confirm_s). Needs `lib/sha256.c`. Docs:
   docs/fwup.md (also: how ft must write a device node: in place, from 0, no temp/rename).
   Host test `tests/test_fwup.c` (a model of both partitions, power loss in each of 3,556 flash
-  operations). Not run on hardware yet.
+  operations) and `tests/test_fwup_attack.c` (segments past the partition, header fuzz into
+  /dev/fw). The header is acted on before its SHA-256 on /dev/fw: every bound in fw_check must
+  hold without the SHA. Not run on hardware yet.
 
 ## Where things are
 

@@ -231,17 +231,16 @@ int main(void)
 	two_writers();
 	stale_swap();
 	second_update_power();
-	/* hdr_fuzz(): random header bytes; on c13d1ff it reaches a flash op past the partition (the model exits), as seg_beyond */
 	seg_beyond();
 	seg_beyond_dev();
+	hdr_fuzz(); /* on c13d1ff: a flash op past the partition (the model exits), as seg_beyond */
 	printf("attack: %d failures, %d base failures\n", afail, failures);
 	return afail != 0;
 }
 /*
- * Build (from the LETS root):
- *   cc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -include port/host/prelude.h -Iinclude \
- *      tests/test_fwup_attack.c opt/fwup.c lib/sha256.c <the VFS list of build/test_fwup> -o build/test_fwup_attack
+ * Built and run by make test (build/test_fwup_attack).
  * On c13d1ff: longer, two_writers, stale_swap (refused by the SHA, as FBTSEQ is in the config
  * segment), second_update_power (0 bad of 2674, monotone erase model) pass; seg_beyond fails: a
  * segment at 0x60000 (> span) passes fw_check (span - a underflows) and is erased/programmed.
+ * Fixed after c13d1ff: fw_check refuses a >= span, fw_page and the pic24 erase stay in the partition.
  */

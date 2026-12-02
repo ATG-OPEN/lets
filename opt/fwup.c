@@ -211,7 +211,10 @@ static int fw_check(const uint8_t *h, const char **why)
 	for (unsigned i = 0; i < count; i++) {
 		uint32_t a = seg_addr(h, i), c = seg_count(h, i);
 
-		if ((a & 3u) || (c & 1u) || c == 0u || a < end || c > (fw_chip.span - a) / 2u) {
+		/* a below the span first: span - a must not wrap (a header damaged in transit
+		   reaches here on /dev/fw, its SHA-256 is known only at the end of the stream) */
+		if ((a & 3u) || (c & 1u) || c == 0u || a < end || a >= fw_chip.span ||
+		    c > (fw_chip.span - a) / 2u) {
 			*why = "a segment out of the partition";
 			return EFBIG;
 		}
@@ -280,6 +283,10 @@ static void fw_begin(fwup_t *f)
 static int fw_page(fwup_t *f, uint32_t a)
 {
 	uint32_t p = a / fw_chip.page;
+
+	if (a >= fw_chip.span || p >= FW_PAGES) {
+		return -1; /* never outside the inactive partition, whatever the caller */
+	}
 
 	if (f->erased[p / 8u] & (1u << (p % 8u))) {
 		return 0;

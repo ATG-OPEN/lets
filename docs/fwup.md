@@ -53,7 +53,10 @@ FBTSEQ is not a valid number (its bits can only go from 1 to 0, and BSEQ and IBS
 complements), so the old one boots. After it: the new one. The host test
 `tests/test_fwup.c` cuts the power in each of the 3,556 flash operations of an update and its
 confirmation on a model of the chip, and checks after each that the booted partition holds a
-whole image with its files, and that the update then works.
+whole image with its files, and that the update then works. `tests/test_fwup_attack.c`
+(an independent tester's) adds a segment past the partition, 2,000 fuzzed headers streamed into
+`/dev/fw`, a power loss in a second update with a monotone erase, a stale `/dev/fw` and two
+writers.
 
 What a trial changes in `/cfg` (it writes its own copy) is lost when it rolls back.
 
@@ -78,7 +81,10 @@ Made on the host from the build's hex (drn-boards `tools/fwimg.py`). Little endi
 
 The payload is each segment's instructions, 3 bytes each (bits 0-7, 8-15, 16-23). Whatever no
 segment covers is erased flash. Segments ascend, stay in the partition and out of the info page
-and the carried range. The info page keeps the header 3 bytes an instruction (86 instructions).
+and the carried range. The header is checked before any flash operation, also on `/dev/fw` where
+its SHA-256 is known only at the end of the stream: so a damaged header must never reach flash
+outside the inactive partition. Each segment address is checked below the partition span first
+(else `span - address` wraps), and the page erase refuses anything outside the partition too. The info page keeps the header 3 bytes an instruction (86 instructions).
 `/dev/fw` reads back as the image file.
 
 No signature: integrity is the SHA-256; who may write `/dev/fw` or a file is the file transfer's

@@ -78,7 +78,7 @@ uint32_t fwup_hw_read(uint32_t addr)
 /* a page of the inactive partition: the CPU runs on meanwhile (20-40 ms), interrupts too */
 int fwup_hw_erase(uint32_t addr)
 {
-	if (addr < FW_OTHER || (addr & (FW_PAGE - 1u))) {
+	if (addr < FW_OTHER || addr >= FW_OTHER + FW_SPAN || (addr & (FW_PAGE - 1u))) {
 		return -1;
 	}
 
