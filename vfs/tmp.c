@@ -25,8 +25,14 @@ static int tmp_write(void *args, void *buffer, unsigned int length)
 {
 	tmp_args_t *a = args;
 
-	if (length > TMP_FILE_SIZE - a->size) {
+	/* full: what fits, then -1 (a whole line refused while a later short one fit made a file
+	   with lines missing: `pin > f`, board 2026-12-02); never 0, which means "again later" */
+	if (a->size >= TMP_FILE_SIZE) {
 		return -1;
+	}
+
+	if (length > TMP_FILE_SIZE - a->size) {
+		length = TMP_FILE_SIZE - a->size;
 	}
 
 	memcpy(a->memory + a->size, buffer, length);

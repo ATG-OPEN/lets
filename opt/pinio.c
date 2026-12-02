@@ -12,6 +12,7 @@
 #include "pin.h"
 
 #include "../vfs/vfs.h"
+#include <lets/lines.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -359,17 +360,40 @@ static int raw_write(int ch, int raw)
 	return (port->write(&point[ch], raw) < 0) ? -1 : 1;
 }
 
-static int list(void)
+/*
+ * The list, a point a line through lines.h: a stream that takes only so much at once (netsh: a
+ * write returns 0 while the way is full) gets every line, later from a task of its own; printf()
+ * lost what did not fit, and then the shell's prompt (2026-12-02, a board over netsh).
+ */
+typedef struct {
+	lines_t lines; /* first */
+	uint8_t at;    /* the next point */
+} pin_list_t;
+
+static unsigned int pin_list_next(lines_t *l, char *piece, unsigned int max)
 {
-	char line[80];
+	pin_list_t *s = (pin_list_t *)l;
+	int i = s->at;
+	int n;
 	float v;
 
-	for (int i = 0; i < pins.n; i++) {
-		pin_describe(&point[i], line, sizeof(line));
-		v = ((float)port->read(&point[i]) - node[i].read_offset) * node[i].read_k;
-		printf("%s = %g\n", line, (double)v);
-	}
-	return 0;
+	if (i >= pins.n)
+		return 0;
+	s->at++;
+	n = pin_describe(&point[i], piece, max - 1u);
+	n = (n < 0) ? 0 : (n >= (int)max - 1) ? (int)max - 2 : n;
+	v = ((float)port->read(&point[i]) - node[i].read_offset) * node[i].read_k;
+	n += snprintf(piece + n, max - 1u - (unsigned int)n, " = %g", (double)v);
+	n = (n >= (int)max - 1) ? (int)max - 2 : n;
+	piece[n++] = '\n';
+	return (unsigned int)n;
+}
+
+static int list(void)
+{
+	pin_list_t *s = lines_alloc(sizeof(pin_list_t), pin_list_next);
+
+	return (s == NULL) ? -1 : lines_run("pin", &s->lines);
 }
 
 static int pin_command(void *args, int argc, char *argv[])

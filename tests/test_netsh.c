@@ -315,6 +315,20 @@ static int checks_task(void *arg, uint64_t now)
 	case 30:
 		CHECK(strstr(out_b, "alive\n") != NULL && ends("$ "));
 		CHECK(alloc_free_size() == heap0);
+		/* 5: the way full when the prompt is due: it comes once the way takes it (it was lost,
+		   and drn-sh waited for it for ever) */
+		way_open = 0;
+		memset(way, '.', WAY_ROOM);
+		way_n = WAY_ROOM;
+		clear();
+		feed("cd /\n");
+		LATER(300);
+	case 31:
+		CHECK(out_n == 0);
+		way_open = 1;
+		LATER(300);
+	case 32:
+		CHECK(ends("/$ "));
 		fprintf(stderr, "netsh: %d checks, %d failed\n", checks, fails);
 		exit(fails ? 1 : 0);
 	}

@@ -131,11 +131,19 @@ static shell_t *shell = &shell_console;	   /* the one running */
 static bool shell_console_idle;		   /* it is there, and no console yet */
 static shell_t *shell_typed;		   /* the shell whose typed line runs now, else NULL */
 
+/*
+ * What is collected goes out. A stream that takes part or nothing now (a full way: netsh's write
+ * returns 0) keeps the rest here for the next poll, so the prompt is not lost; no stream at all
+ * (a write < 0): dropped.
+ */
 static void shell_flush(void)
 {
 	if (shell->out_length > 0) {
-		write(2, shell->out, shell->out_length);
-		shell->out_length = 0;
+		int w = write(2, shell->out, shell->out_length);
+
+		w = (w < 0) ? (int)shell->out_length : w;
+		shell->out_length -= (unsigned int)w;
+		memmove(shell->out, shell->out + w, shell->out_length);
 	}
 }
 
@@ -145,6 +153,10 @@ void shell_write(const void *data, unsigned int length)
 
 	while (length > 0) {
 		unsigned int n = SHELL_OUT_SIZE - shell->out_length;
+
+		if (n == 0) {
+			return; /* the stream took nothing of a full buffer: the rest is lost */
+		}
 
 		if (n > length) {
 			n = length;
@@ -1021,6 +1033,9 @@ static inline __attribute__((always_inline)) int shell_poll(void *args)
 		shell->started = true;
 		chdir(VFS_HOME);
 	}
+
+	/* what a full way did not take last time (the prompt) */
+	shell_flush();
 
 	/*
 	 * A command's task still writes: no prompt and no input until it ends,

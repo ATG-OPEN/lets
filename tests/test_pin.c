@@ -438,6 +438,33 @@ static int feeder(void *arg, uint64_t now)
 	return -1;
 }
 
+/* a stream that takes at most 16 bytes a write, and nothing every other write (netsh's full way) */
+static char slow[2048];
+static unsigned slow_n, slow_calls;
+
+static int slow_write(void *args, void *buf, unsigned int n)
+{
+	(void)args;
+	if (slow_calls++ & 1u)
+		return 0;
+	n = n < 16u ? n : 16u;
+	n = n < sizeof(slow) - 1u - slow_n ? n : (unsigned)(sizeof(slow) - 1u - slow_n);
+	memcpy(slow + slow_n, buf, n);
+	slow_n += n;
+	slow[slow_n] = 0;
+	return (int)n;
+}
+
+static const vfs_handler_t slow_node = {.write_handler = slow_write};
+
+static int task_named(const char *name)
+{
+	for (unsigned i = 0; i < task_table_max; i++)
+		if (task_table[i].state != TASK_UNUSED && strcmp(task_table[i].info.name, name) == 0)
+			return 1;
+	return 0;
+}
+
 static int stage;
 static uint64_t t0;
 
@@ -479,8 +506,23 @@ static int checks_task(void *arg, uint64_t now)
 		CHECK(strcmp(res, "4,101124105,-1.") == 0);
 		CHECK(line_reads < 10);
 		CHECK(fake_us - t0 > 45000u && fake_us - t0 < 200000u);
-		fprintf(stderr, "pin: %d checks, %d failed (reads %u, %llu us)\n", checks, fails, line_reads,
-			(unsigned long long)(fake_us - t0));
+		fprintf(stderr, "pin: reads %u, %llu us\n", line_reads, (unsigned long long)(fake_us - t0));
+		/* the list on a stream that takes little at a time: every point's line, none lost */
+		CHECK(vfs_node_create("slow", false, NULL, &slow_node) >= 0);
+		CHECK(system("pin > /dev/slow") == 0);
+		stage = 3;
+		return 1;
+	}
+	if (stage == 3) {
+		if (task_named("pin") && fake_us < 60000000u)
+			return 1;
+		int lines = 0;
+
+		for (char *p = slow; (p = strstr(p, " = ")) != NULL; p++)
+			lines++;
+		CHECK(lines == pin_points()->n && lines == 9);
+		CHECK(strstr(slow, "led1 ") == slow && strstr(slow, "cs3 ") != NULL && slow[slow_n - 1] == '\n');
+		fprintf(stderr, "pin: %d checks, %d failed\n", checks, fails);
 		exit(fails ? 1 : 0);
 	}
 	return 1;

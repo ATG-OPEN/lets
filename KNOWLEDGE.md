@@ -114,7 +114,8 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   `opt/gpa.h` + `opt/gpa.c` keep the old names: `gpa_t`, `gpa_register_node()`; link gpa.c OR pin.c);
   `opt/pinio.c` the `pin` command (`pin NAME PIN in|out|adc|rms|pwm|bus ...`, each point a pin node,
   `PIN_MAX` 16 static; `pin_initialize(caps, port)`, `pin_claim("RF5")` for a driver's pins,
-  `pin_points()`; the library `pin_add()`... is plain C, host-tested); the board's free pins are a
+  `pin_points()`; the library `pin_add()`... is plain C, host-tested; the list `pin` goes through
+  lines.h since 2026-12-02: netsh gets every line, the prompt after them); the board's free pins are a
   `pin_caps_t` board file; the chip part `pin_port_t` = `port/pic24/pin.c` (`pin_pic24_port(fcy)`,
   `pin_pic24_lock_pps()`; GA606/GB606 64-pin only; owns Timer4 IPL 1, the ADC, OC1/OC2). No carrier
   guard at all (owner 2026-12-02: not `pin -g`, not a script; the "make a point again on the same
