@@ -127,8 +127,8 @@ build/test_top: tests/test_top.c $(KERNEL) | build
 
 # the shell behind netsh (a port that takes what fits): too long lines, top -d's stops, the
 # session's end (board findings 2026-12-02)
-build/test_netsh: tests/test_netsh.c $(KERNEL) | build
-	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_netsh.c $(KERNEL) -o $@
+build/test_netsh: tests/test_netsh.c argscript/argscript.c $(KERNEL) | build
+	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_netsh.c argscript/argscript.c $(KERNEL) -lm -o $@
 
 # tester 2026-12-02: attacks on send / recv / take on stream nodes, sum8 / xor8 / msg, the SPI node
 build/test_core_attack: tests/test_core_attack.c vfs/dev/spidev.c argscript/argscript.c $(KERNEL) | build

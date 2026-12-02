@@ -28,6 +28,7 @@
 #define printf t_printf
 #define getcwd t_getcwd
 #define poll   t_poll
+#define ioctl  t_ioctl
 
 int t_open(const char *path, int flags, ...);
 ssize_t t_read(int fd, void *buf, size_t len);
@@ -40,5 +41,7 @@ void t_free(void *p);
 int t_printf(const char *format, ...);
 char *t_getcwd(char *buf, size_t size);
 int t_poll(struct pollfd *fds, nfds_t n, int timeout);
+int t_ioctl(int fd, unsigned long request, ...);
+#define LETS_IOC_TASK 0x4C02u
 
 #endif

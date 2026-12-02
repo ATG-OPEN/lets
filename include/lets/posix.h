@@ -286,9 +286,17 @@ int poll(struct pollfd *fds, nfds_t n, int timeout);
 #define LETS_IOC_ABORT 0x4C01u
 
 /**
+ * ioctl() request of LETS: the handle is closed when the running task ends - also when it is
+ * killed, which gives it no call to close it (a script's port: ArgScript). Without VFS_FD_TASK
+ * a handle belongs to nobody; with it, this is already so for what a task opens.
+ */
+#define LETS_IOC_TASK 0x4C02u
+
+/**
  * @brief Device control: @p request LETS_IOC_ABORT gives up @p fd without committing it (a
- * file opened with O_TRUNC keeps its old content; a node's close handler is not called).
- * @return 0, or -1 (another request, or no such handle).
+ * file opened with O_TRUNC keeps its old content; a node's close handler is not called);
+ * LETS_IOC_TASK closes @p fd when the running task ends (or is killed).
+ * @return 0, or -1 (another request, no such handle, or no task running).
  */
 int ioctl(int fd, unsigned long request, ...);
 

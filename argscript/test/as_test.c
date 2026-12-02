@@ -279,6 +279,13 @@ static void deliver(void)
 }
 
 /* fd 25 (the SPI node) has no poll handler: always ready */
+/* LETS_IOC_TASK: the kernel would close it at the script's end; nothing to do here */
+int t_ioctl(int fd, unsigned long request, ...)
+{
+	(void)fd;
+	return (request == LETS_IOC_TASK) ? 0 : -1;
+}
+
 int t_poll(struct pollfd *fds, nfds_t n, int timeout)
 {
 	polls++;

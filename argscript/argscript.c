@@ -30,6 +30,7 @@
 #include <lets/args.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 #include <stdio.h>
@@ -1406,6 +1407,10 @@ static int as_attach(as_state_t *s, const char *node)
 		s->result = -1;
 		return 1;
 	}
+
+	/* closed by the kernel also when the script is killed (its state is freed with no call):
+	   a port left open was held until a reset, its app slot with it (board 2026-12-02) */
+	ioctl(fd, LETS_IOC_TASK);
 
 	if (port) {
 		s->port = (int8_t)fd;

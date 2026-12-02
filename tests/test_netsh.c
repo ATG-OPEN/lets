@@ -17,6 +17,7 @@
 #include "../kernel/alloc.h"
 #include "../bin/shell.h"
 #include "../vfs/vfs.h"
+#include "../argscript/argscript.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -139,6 +140,52 @@ static int running(const char *name)
 		if (task_table[i].state != TASK_UNUSED && strcmp(task_table[i].info.name, name) == 0)
 			return 1;
 	return 0;
+}
+
+/* ---- an app port of the router (/drn/196 with its /drn/.196): one owner at a time ---- */
+
+static int port_holders, port_closes;
+
+static int port_open(void *args, int flags)
+{
+	(void)args, (void)flags;
+	if (port_holders > 0)
+		return -1; /* busy: one owner */
+	port_holders++;
+	return 0;
+}
+
+static int port_close(void *args)
+{
+	(void)args;
+	port_holders--;
+	port_closes++;
+	return 0;
+}
+
+static int port_read(void *args, void *buf, unsigned int n)
+{
+	(void)args, (void)buf, (void)n;
+	return 0; /* nothing yet */
+}
+
+static int port_write(void *args, void *buf, unsigned int n)
+{
+	(void)args, (void)buf;
+	return (int)n;
+}
+
+static const vfs_handler_t app_port = {.open_handler = port_open, .close_handler = port_close,
+				       .read_handler = port_read, .write_handler = port_write};
+static const vfs_handler_t app_dot = {.read_handler = port_read, .write_handler = port_write};
+
+static int fds_used(void)
+{
+	int k = 0;
+
+	for (unsigned i = 0; i < vfs_fds_max; i++)
+		k += vfs_fds[i].holders > 0;
+	return k;
 }
 
 /* ---- the stages ---- */
@@ -329,6 +376,26 @@ static int checks_task(void *arg, uint64_t now)
 		LATER(300);
 	case 32:
 		CHECK(ends("/$ "));
+
+		/* 6: a script serving a port, killed: its handle closed (VFS_FD_TASK 0), the port free
+		   for the next owner, no handle left */
+		CHECK(mkdir("/drn", 0) == 0);
+		CHECK(vfs_node_create("/drn/196", false, NULL, &app_port) >= 0 &&
+		      vfs_node_create("/drn/.196", false, NULL, &app_dot) >= 0);
+		t0 = (uint64_t)fds_used();
+		CHECK(argscript_start("srv", "recv /drn/196\necho got") == 0);
+		LATER(300);
+	case 33:
+		CHECK(running("srv") && port_holders == 1 && fds_used() == (int)t0 + 1);
+		CHECK(system("kill srv") == 0);
+		LATER(100);
+	case 34:
+		CHECK(!running("srv") && port_holders == 0 && port_closes == 1 && fds_used() == (int)t0);
+		CHECK(argscript_start("srv2", "recv /drn/196 50\nrecv /drn/196 50") == 0);
+		LATER(300);
+	case 35:
+		/* the next owner got it, and its normal end closes it once */
+		CHECK(!running("srv2") && port_holders == 0 && port_closes == 2 && fds_used() == (int)t0);
 		fprintf(stderr, "netsh: %d checks, %d failed\n", checks, fails);
 		exit(fails ? 1 : 0);
 	}

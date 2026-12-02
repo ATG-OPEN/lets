@@ -99,7 +99,8 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   `vfs_handler_t.poll_handler` (PIC24/EFR32/nRF52/host ttys have one; none = always ready).
   /proc/mounts + `statvfs()` (df).
 - **VFS_FD_TASK** (0 by default): 1 closes what a task opened when it ends or is killed (each handle
-  remembers its opener). Off by default because a command may open a handle and hand it to a task
+  remembers its opener); with 0 only what a task marked `ioctl(fd, LETS_IOC_TASK)` (ArgScript's
+  port and stream node; +1 B RAM a handle). Off by default because a command may open a handle and hand it to a task
   it starts; the whole host suite passes with it on. Floor build +117 B, +16 B RAM.
 - **Shell:** `std [-t] NODE` moves the shell (terminal or link mode), `;` separates commands,
   redirection `<` `>`; commands `ls cd cat echo top kill mv touch rm cp mount df date uptime passwd
@@ -287,15 +288,15 @@ Other:
 - `make test`: `test_kernel` period checks (lines 333, 725) fail on a heavily loaded Mac (real clock), on main too.
 - One shared stack: on a full PIC24 board about 720 B; `printf()` takes up to 350 B.
 - The default shell password `123456` is public: every product must set its own.
-- ArgScript: `kill` of a server script leaves its port open (claimed) unless `VFS_FD_TASK=1`
-  (owner decision open). A `recv` server built with `VFS_FD_TASK=1` keeps its port now (see History).
+- ArgScript: `kill` of a server script closes its port and stream node (2026-12-02: the handles are
+  marked `ioctl(fd, LETS_IOC_TASK)`, closed by the kernel at the task's end or kill, any
+  VFS_FD_TASK). The app slot of a `.N` the script's `touch` made stays: `rm /drnp/.N` gives it back.
 - ArgScript: a script run by its name (vfs interpreter) gets no `$1..$9`: `posix_run_script()`
   passes only {"exec", path, name} (owner decision open: forward argv, or argcmd only).
 - `port/pic24/pin.c` and `spi1.c` are compiled (XC16) and linked into a trial pic24m-universal image
   (2026-12-02), not run on hardware. The DiRo caps (drn-boards `diro-pic24m/caps.c`) list RB14,
   RB15, RF4, RF5 as free: a board with /dev/spi1 calls `pin_claim()` for SCK/SDO/SDI.
-- `recv` on a stream node: a script killed while it waits leaves that node's handle open unless
-  `VFS_FD_TASK=1` (as a port). A float from `set` math is kept as the fewest digits (7-9) that
+- A float from `set` math is kept as the fewest digits (7-9) that
   `args_float()` reads back as the same float (2026-12-02; it was 7-digit text, and a value map was
   one count off C at ~0.05 % of inputs). XC16's `%g` below 1 counts the zeros after the point as
   digits, so the last try is `%.8e`. `args_float()` rounds once (as strtof) for up to 18 digits when

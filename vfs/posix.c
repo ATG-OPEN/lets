@@ -183,6 +183,10 @@ int ioctl(int fd, unsigned long request, ...)
 {
 	errno = EINVAL;
 
+	if (request == LETS_IOC_TASK) {
+		return vfs_fd_own(vfs_stream(fd));
+	}
+
 	return (request == LETS_IOC_ABORT) ? vfs_file_abort(vfs_stream(fd)) : -1;
 }
 

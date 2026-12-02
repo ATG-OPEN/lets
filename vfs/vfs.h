@@ -330,9 +330,7 @@ typedef struct {
 	unsigned int position;	   /* a node's read position */
 	uint8_t holders;	   /* 0: a free entry */
 	uint8_t flags;		   /* open()'s access mode, and VFS_FD_PEER */
-#if VFS_FD_TASK
-	int8_t task; /* the task that opened it (-1: main()) */
-#endif
+	int8_t task; /* closed when this task ends (VFS_FD_TASK: its opener; LETS_IOC_TASK), -1: none */
 #if VFS_POLL
 	int8_t waiter;	/* a task poll() wakes when it gets ready, -1: none */
 	uint8_t events; /* what it waits for */
@@ -431,6 +429,9 @@ vfs_node_t *vfs_fd_node(int handle);
 
 /** @brief One more holder of @p handle: close() has to be called once more. */
 void vfs_fd_hold(int handle);
+
+/** @brief @p handle is closed when the running task ends or is killed (ioctl LETS_IOC_TASK). @return 0 or -1. */
+int vfs_fd_own(int handle);
 
 /** @brief Lets go of @p handle; the last close commits a file, or calls the node's close handler. @return 0 or -1. */
 int vfs_fd_close(int handle);

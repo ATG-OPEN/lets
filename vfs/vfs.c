@@ -976,9 +976,7 @@ static int vfs_fd_new(const vfs_fs_type_t *type, void *fs, void *object, int fla
 			f->position = 0;
 			f->holders = 1;
 			f->flags = (uint8_t)(flags & O_ACCMODE);
-#if VFS_FD_TASK
-			f->task = (int8_t)task_get_current();
-#endif
+			f->task = VFS_FD_TASK ? (int8_t)task_get_current() : -1;
 #if VFS_POLL
 			f->waiter = -1;
 #endif
@@ -1219,15 +1217,14 @@ static void vfs_poll_forget(int slot)
 }
 #endif
 
-#if VFS_FD_TASK || VFS_POLL
-/* the kernel: task @p slot has ended; it waits for nothing now, and (VFS_FD_TASK) what it
- * opened and did not close is closed */
+/* the kernel: task @p slot has ended (returned < 0 or killed); it waits for nothing now, and
+ * what it opened and did not close is closed: all of it with VFS_FD_TASK, else what it marked
+ * with LETS_IOC_TASK */
 void vfs_task_end(int slot)
 {
 #if VFS_POLL
 	vfs_poll_forget(slot);
 #endif
-#if VFS_FD_TASK
 	for (unsigned int k = 0; k < vfs_fds_max; k++) {
 		vfs_fd_t *f = &vfs_fds[k];
 
@@ -1236,9 +1233,21 @@ void vfs_task_end(int slot)
 			vfs_fd_close(VFS_FD_FIRST + (int)k);
 		}
 	}
-#endif
 }
-#endif
+
+int vfs_fd_own(int handle)
+{
+	vfs_fd_t *f = vfs_fd(handle);
+	int t = task_get_current();
+
+	if (f == NULL || t < 0) {
+		return -1;
+	}
+
+	f->task = (int8_t)t;
+
+	return 0;
+}
 
 #if VFS_POLL
 /* what of @p events handle @p handle is ready for: a node as its poll handler says, a file as its
