@@ -1538,6 +1538,27 @@ int vfs_boot(const char *type, const char *dev)
 
 /* -------------------------------------------------------------------------- */
 
+/* /dev/null: writes go nowhere, reads end at once (`kill x > /dev/null` in a script) */
+static int vfs_null_read(void *args, void *buffer, unsigned int length)
+{
+	(void)args;
+	(void)buffer;
+	(void)length;
+	return 0;
+}
+
+static int vfs_null_write(void *args, void *buffer, unsigned int length)
+{
+	(void)args;
+	(void)buffer;
+	return (int)length;
+}
+
+static const vfs_handler_t vfs_null_handlers = {
+	.read_handler = vfs_null_read,
+	.write_handler = vfs_null_write,
+};
+
 int vfs_initialize(void)
 {
 	vfs_nodes_clear();
@@ -1545,6 +1566,10 @@ int vfs_initialize(void)
 	memset(vfs_dirs, 0, vfs_dirs_max * sizeof(vfs_dirs[0]));
 
 	if (vfs_mkdir("/opt") < 0 || vfs_mkdir("/tmp") < 0 || vfs_mkdir("/mnt") < 0) {
+		return -1;
+	}
+
+	if (vfs_node_create("null", false, NULL, &vfs_null_handlers) < 0) {
 		return -1;
 	}
 

@@ -64,7 +64,10 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   DS30010074H), any other `#error` (docs/porting.md "Clock guard"). Host test
   `tests/test_clkguard.c` (fake registers `tests/pic24clk`, the real kernel). Not run on hardware.
 - **Nodes** (`vfs/vfs.h`): `vfs_node_create(name, hidden, args, &handlers)`,
-  `vfs_register_app("/opt/name", execute)`, `vfs_blk_register()`; `vfs_peer_new()` - a driver
+  `vfs_register_app("/opt/name", execute)` (owner rule 2026-12-02: /bin holds only LETS's own
+  commands - a bare name -; every program from outside LETS is /opt/NAME, still run by its plain
+  name; /dev/null is LETS's, made by vfs_initialize(); `rc FILE` is LETS's `opt/rc.c`; test
+  tests/test_binopt.c), `vfs_blk_register()`; `vfs_peer_new()` - a driver
   signals a new peer on an input (the shell then asks its password again).
 - **C library from vfs:** `open`, `read`, `write`, `close`, `lseek`, `system`, `malloc`, `free`;
   the POSIX line (`lib/posix.h`, programs include no kernel/vfs header for these): `chdir`,
@@ -115,6 +118,11 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   `NAME -c PINNODE|- -s HZ -m 0..3` (CS = a pin node, 0.0 selects; its write handler called
   directly, no handle kept). `port/pic24/spi1.c`: `spi1_initialize(fcy, rp_sck, rp_sdo, rp_sdi)`,
   `spi1_setup(hz, mode)`, `spi1_exchange()` (enhanced SPI, 8 bit; the memory drivers can share it).
+- **I2C node** (`vfs/dev/i2cdev.h`, 2026-12-02, mirrors the SPI node): `i2cdev_register(name,
+  &i2cdev_t{transfer, setup})`; a write `ADDR NREAD DATA...` = one transaction (repeated START
+  before the read), -1 EIO on no acknowledge; a read = the NREAD bytes once; `NAME -s HZ`, `-d`
+  (scan). `port/pic24/i2c1.c`: I2C1 polled, SCL1 RG2 / SDA1 RG3, BRG as MCC, enabled at first use.
+  Tests: `tests/test_i2c.c` (fake bus, C, command, ArgScript); i2c1.c syntax-checked on the PC.
 - **Optional nodes** (`opt/`): `pin` (above), `tty` (non-blocking PIC24F UART, RS485 direction pin; DPX1/DPX2 swap by
   themselves after 2-4 s (pseudo-random per port, `opt/tty_dpx.h`) of receiving nothing, `-a 0` off,
   `-stat` shows the swaps; `-DTTY_DPX_AUTO=0` builds it out: ~600 B code, 10 B RAM a port).

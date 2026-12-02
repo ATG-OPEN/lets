@@ -12,10 +12,15 @@
  * by path. Bare names such as `ttyS1` and `std ttyS1` work from anywhere. The
  * tree:
  *
- *   /bin    the commands: every node that only executes (vfs_register_app)
+ *   /bin    LETS's own commands: every node that only executes, registered by a
+ *           bare name (vfs_register_app("rc", ...)). Rule (owner 2026-12-02):
+ *           only code that is in LETS goes here
  *   /dev    the devices: every plain node that can be read or written,
- *           also when it takes commands too (ttyS1, a GPIO, ain1, ee0, ...)
- *   /opt    project applications (vfs_register_app("/opt/trgmon", ...))
+ *           also when it takes commands too (ttyS1, a GPIO, ain1, ee0, ...);
+ *           /dev/null is made by vfs_initialize()
+ *   /opt    every program from outside LETS (a board's, drn-programs'):
+ *           vfs_register_app("/opt/trgmon", ...). A command line runs it by its
+ *           plain name too (`trgmon`), as a /bin command
  *   /tmp    RAM files (touch), or a file system mounted over it
  *   /mnt    mount points of file systems on SPI EEPROM / SRAM (mount ee0 /mnt/ee)
  *   /proc   what only the kernel knows, as text: stat, meminfo, mem, a file per task (proc.c)
@@ -45,7 +50,7 @@
  * support), tmp.c (RAM files) and, without VFS_NO_TFS, tfs.c and tfsvfs.c,
  * with the programs of bin/ (the shell and its commands, bin/bin.c), and boots:
  * @code
- * vfs_initialize();                        // the node table, /opt, /tmp, /mnt
+ * vfs_initialize();                        // the node table, /opt, /tmp, /mnt, /dev/null
  * board_initialize();                      // devices, vfs_blk_register("ee0", ...)
  * shell_initialize();
  * vfs_bin_initialize();                    // path-aware ls, cat, cp, mount, ...

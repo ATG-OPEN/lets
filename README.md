@@ -110,7 +110,7 @@ int main(void)
     TMR2_SetInterruptHandler(system_time_callback); // a microsecond clock, see docs/porting.md
 
     task_initialize(system_time_get);
-    vfs_initialize();                               // the node table, /opt, /tmp, /mnt
+    vfs_initialize();                               // the node table, /opt, /tmp, /mnt, /dev/null
     board_initialize();                             // registers your device nodes
     shell_initialize();                             // the shell task
     vfs_bin_initialize();                           // ls, cat, cd, cp, mount, df, ...
@@ -142,7 +142,8 @@ static int hello(void * args, int argc, char * argv[])
     return 0;
 }
 
-vfs_register_app("hello", hello);              // /bin/hello; "/opt/hello" for /opt
+vfs_register_app("/opt/hello", hello);         // /opt/hello: a project's program (run as `hello`);
+                                               // a bare name ("hello") is /bin: LETS's own commands only
 ```
 
 A device: its driver fills a `vfs_handler_t` and calls
