@@ -26,6 +26,8 @@
 
 static int fails;
 
+#define SHELL_PASSWORD_DEFAULT_TEST "123456" /* bin/shell.c's SHELL_PASSWORD_DEFAULT */
+
 #define CHECK(c)                                                                  \
 	do {                                                                      \
 		if (!(c)) {                                                       \
@@ -506,6 +508,47 @@ static void session(const char *node)
 	}
 }
 
+/* no `passwd` ran (a board without /cfg/passwd): the shell's built-in default is ft's password
+   too; nothing outside the free directory without LOGIN, a wrong or no word refused */
+static void default_password(void)
+{
+	drn = 1;
+	ft_start("ft -f /user /drn/224");
+	put("/boot/rc", "echo old\n");
+	put("/cfg/x", "cfg");
+	CHECK(st("/user") == FT_OK);
+	CHECK(st("/boot/rc") == FT_REFUSED && st("/cfg/x") == FT_REFUSED);
+	begin(FT_READ);
+	str8("/boot/rc");
+	u32(0);
+	u8(10);
+	CHECK(rq() == FT_REFUSED);
+	begin(FT_DELETE);
+	str8("/cfg/x");
+	CHECK(rq() == FT_REFUSED && file_is("/cfg/x", (const uint8_t *)"cfg", 3));
+	begin(FT_OPEN);
+	str8("/boot/rc");
+	u32(3);
+	u32(0);
+	CHECK(rq() == FT_REFUSED);
+	begin(FT_LIST);
+	str8("/cfg");
+	u8(0);
+	u8(0);
+	CHECK(rq() == FT_REFUSED);
+#ifndef TEST_NO_HMAC
+	CHECK(login("wrong") == FT_REFUSED && st("/boot/rc") == FT_REFUSED && st("/cfg/x") == FT_REFUSED);
+	fake_us += (uint64_t)FT_LOGIN_DELAY_MS * 1000u;
+	CHECK(login("") == FT_REFUSED && st("/boot/rc") == FT_REFUSED);
+	fake_us += (uint64_t)FT_LOGIN_DELAY_MS * 1000u;
+	CHECK(login(SHELL_PASSWORD_DEFAULT_TEST) == FT_OK && st("/boot/rc") == FT_OK);
+	begin(FT_LOGOUT);
+	CHECK(rq() == FT_OK && st("/cfg/x") == FT_REFUSED);
+	fake_us += (uint64_t)FT_LOGIN_DELAY_MS * 1000u;
+#endif
+	remove("/cfg/x");
+}
+
 static uint8_t boot_mem[16384], cfg_mem[8192], user_mem[16384];
 static ramdisk_t boot0, cfg0, user0;
 
@@ -529,6 +572,7 @@ int main(void)
 	CHECK(vfs_node_create("/drn/224", false, NULL, &port) >= 0);
 	CHECK(vfs_node_create("/drn/.224", false, NULL, &dot) >= 0);
 	CHECK(vfs_register_app("ft", LETS_COMMAND_OF(ft_main)) == 0);
+	default_password();
 	CHECK(system("passwd pw123") == 0);
 
 	/* usage */
