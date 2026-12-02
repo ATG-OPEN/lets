@@ -263,6 +263,21 @@ whole bus: the memory chips on it run at that clock too); `spi1` alone prints th
 Fsck = Fcy / (2 (BRG + 1)), the nearest clock not above the one asked), PPS SDO1 = 7, SCK1OUT = 8,
 SDI1R / SCK1R in RPINR20 (DS30010074). PPS must be unlocked when `spi1_initialize()` runs.
 The exchange waits for each byte (a 1 MHz byte is 8 us). Cost: 360 B (spi1.c) + 1.1 KB (spidev.c).
+## Firmware update
+
+`opt/fwup.c` (`update FILE`, `/dev/fw`, the trial and its confirmation) needs a chip with two
+program flash partitions and five functions, `fwup_hw_*()` (`opt/fwup.h`): `port/pic24/fwup.c`
+for the PIC24FJ1024GA610/GB610 family in dual partition mode. Its configuration bits:
+
+```c
+#pragma config BTMODE = DUAL        // FBOOT: two partitions (the programmer writes it: first load by PICkit)
+#pragma config BTSWP = ON           // FICD: BOOTSWP enabled, the update's swap
+#pragma config IOL1WAY = OFF        // FOSC: the swapped-in firmware maps its PPS pins again
+```
+
+and XC16 `-mpartition=2` for the compiler and the linker. Another chip stops the build at
+`port/pic24/fwup.c` until its partition sizes are checked. The flow, the image, the commands and
+the power-loss argument: [fwup.md](fwup.md).
 
 ## Limits
 

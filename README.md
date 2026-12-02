@@ -182,10 +182,11 @@ See [docs/kernel.md](docs/kernel.md) (rules: tasks, memory, nodes, commands, sty
 | `bin/` | the programs: the shell and its commands (`bin.c`: the table of built-in commands and the file commands `ls cat cp ...`; `top`, `kill`, `ed`, ...) |
 | `opt/` | optional nodes for a board: `pin` (a GPIO pin, ADC, PWM or DAC channel as a node, in physical units; was `gpa`), `pinio.c` (the `pin` command: points made by a line of the rc, the chip part in `port/pic24/pin.c`), `tty` (`tty.h`: a UART that never makes a write wait, with an RS485 direction pin; the PIC24F one is `port/pic24/tty.c`) |
 | `opt/` | optional nodes and programs for a board: `gpa` (a GPIO pin, ADC or DAC channel as a node, in physical units), `tty` (`tty.h`: a UART that never makes a write wait, with an RS485 direction pin; the PIC24F one is `port/pic24/tty.c`), `ft` (file transfer server on a tty or a DRN port, [docs/ft.md](docs/ft.md)) |
+| `opt/` | optional nodes for a board: `gpa` (a GPIO pin, ADC or DAC channel as a node, in physical units), `tty` (`tty.h`: a UART that never makes a write wait, with an RS485 direction pin; the PIC24F one is `port/pic24/tty.c`), `fwup` (firmware update: `update FILE`, `/dev/fw`, a new firmware on trial until it confirms itself; [docs/fwup.md](docs/fwup.md)) |
 | `vfs/` | the node table (`node`), the tree (`vfs`), the C-library calls (`posix`), RAM files (`tmp`), the tiny file system (`tfs`), memory drivers (`dev/`: SPI EEPROM, SPI SRAM, SST25VF SPI flash, RAM disk, PIC24FJ flash, partitions) |
 | `argscript/` | the script language |
 | `lib/` | `args` (command-line parsing) and the portable libraries, see [lib/README.md](lib/README.md) |
-| `port/` | everything that touches a chip: `pic24` (watchdog, reset and stack hooks `wdt.c`, UART `tty.c`, device ID `uuid.c`, program flash `flash24.c`), `efr32`, `nrf52`, `cortex-m`, `host` (the PC build) |
+| `port/` | everything that touches a chip: `pic24` (watchdog, reset and stack hooks `wdt.c`, UART `tty.c`, device ID `uuid.c`, program flash `flash24.c`, dual partition firmware update `fwup.c`), `efr32`, `nrf52`, `cortex-m`, `host` (the PC build) |
 | `examples/host/` | the PC demos (`main.c`, `vfs_main.c`) |
 | `tests/` | kernel and vfs host tests |
 
