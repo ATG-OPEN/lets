@@ -108,10 +108,8 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   `pin_points()`; the library `pin_add()`... is plain C, host-tested); the board's free pins are a
   `pin_caps_t` board file; the chip part `pin_port_t` = `port/pic24/pin.c` (`pin_pic24_port(fcy)`,
   `pin_pic24_lock_pps()`; GA606/GB606 64-pin only; owns Timer4 IPL 1, the ADC, OC1/OC2). No carrier
-  guard (`pin -g`) in LETS: a carrier's script checks its analog point and exits before its outputs.
-  A `pin` line for an existing NAME on the SAME pin makes that point again in the new mode, its node
-  kept (2026-12-02, for those guards: `pin out10 RB8 adc`, read, then `pin out10 RB8 out`); another
-  pin is still "name in use"; a refused line sets the old point up again (tests/test_pin.c).
+  guard at all (owner 2026-12-02: not `pin -g`, not a script; the "make a point again on the same
+  pin" feature added for the script guards was taken out again): a pin is one point.
 - **SPI node** (`vfs/dev/spidev.h`, decision 8): `spidev_register(name, &spidev_t{vfs_spi_t, setup})`;
   a write = one chip-select transaction, a read = its received bytes (first `SPIDEV_MAX` 32, once);
   `NAME -c PINNODE|- -s HZ -m 0..3` (CS = a pin node, 0.0 selects; its write handler called

@@ -50,11 +50,6 @@
  *                                          0..2^N-1, written in one latch write
  *     pin                                  the points and their values
  *
- * A line for a NAME that exists, on the same PIN, makes that point again in the new mode and keeps
- * its node: a carrier's script reads the pin first (`pin out10 RB8 adc`, `get v /dev/out10`) and
- * makes it its output after (`pin out10 RB8 out`), or stops before. On another pin: "name in use".
- * A refused line leaves the old point as it was (set up again).
- *
  * PIN is a port pin, e.g. RE0 or rb10. Each point becomes the pin node /dev/NAME (above). What
  * decides is plain C (no MCU: host-tested): the pin must be one the board lets scripts use
  * (pin_caps_t, a board file), analog for adc/rms, remappable for pwm, and not taken by another

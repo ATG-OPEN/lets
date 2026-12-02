@@ -225,13 +225,10 @@ pin_pic24_lock_pps();                               // the pwm points' PPS mappe
 | `pin_claim("RF5")` | a pin a driver owns (SPI1's SCK, SDO, SDI): no `pin` line can take it. |
 
 A point's node: read/write one float (`get` / `put` in ArgScript), `NAME -i -s`, `NAME -o ...`,
-`NAME -c -i|-o OFFSET K` (opt/pin.h). `pin` alone lists the points and their values. A carrier
-check (the old `pin -g`) is not in LETS: the carrier's script reads its analog point and stops
-(`exit`) before its output lines. For that, a `pin` line for a NAME that exists on the same pin
-makes the point again in the new mode and keeps its node (`pin out10 RB8 adc`, `wait 200`,
-`get v /dev/out10`, then `pin out10 RB8 out`); another pin is "name in use", and a refused line
-keeps the old point. A new adc or rms point reads 0 until its first window is over (64 ms, or
-its MS): wait that long before a check. Cost (XC16 -O1, objects): `opt/pinio.c` 6.0 KB and 856 B of RAM
+`NAME -c -i|-o OFFSET K` (opt/pin.h). `pin` alone lists the points and their values. A pin is one
+point: a second `pin` line for the same NAME or PIN is refused. A new adc or rms point reads 0
+until its first window is over (64 ms, or its MS). No carrier guard (owner 2026-12-02: removed,
+also as a script). Cost (XC16 -O1, objects): `opt/pinio.c` 6.0 KB and 856 B of RAM
 with `PIN_MAX` 16 (~50 B a point), `port/pic24/pin.c` 2.7 KB and 618 B, `opt/pin.c` 1.9 KB.
 
 ## SPI
