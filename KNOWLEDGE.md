@@ -262,6 +262,15 @@ to the project.
 
 ## Known issues and TODO
 
+- Handles at kill (2026-12-03): the kernel closes them, but a killed program is not told: its heap
+  (`lets_spawn()`'s ctx) stays and programs that keep a static "running" state (netsh, io, events,
+  time-sync, vpl in drn-programs) refuse a second start, and netsh's /dev/sh250 then writes to
+  closed handle numbers. OWNER QUESTION: how a program learns its task ended (a kernel end hook,
+  or the program checks `kill(pid, 0)`). router-fs's rfs-lets `reclaim()` (an EBUSY port whose
+  opener task is gone) is now only needed for that case and keys on the opener, not the task a
+  handle was given to (left as is: router-fs is about to freeze).
+- A close handler can now run at a kill (in the killer's context): `/dev/fw` says "no image", a
+  half-written `/sys` line runs.
 The POSIX line (branch `posix-line`, 2026-11-19), still open:
 - Left above the line on purpose: the task calls (`task_create`, `task_alloc`, `task_stopping`,
   `shell_wait`: LETS's process API, used by lines, reboot, argscript), the node `date`
