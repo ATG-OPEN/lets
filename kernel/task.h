@@ -211,6 +211,12 @@ void *task_alloc(size_t size);
  */
 task_t *task_create(const char *name, int (*entry)(void *arg, uint64_t system_time), void *arg);
 
+/**
+ * @brief The ID of task @p t (its slot: `top`'s ID, kill()'s pid, what ioctl(fd, LETS_IOC_GIVE, ID)
+ * gives a handle to). @return It, or -1 for NULL.
+ */
+int task_pid(const task_t *t);
+
 /** @brief Returns how long the last full loop over all tasks took, in ms. */
 float task_get_loop_time(void);
 

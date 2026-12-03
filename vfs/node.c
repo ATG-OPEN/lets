@@ -82,6 +82,10 @@ int vfs_std_execute(void *args, int argc, char *argv[])
 		return -1;
 	}
 
+	/* the console is every task's: nobody's handle, open until the next `std` (a shell session
+	   that typed `std` and is killed must not close the board's console) */
+	vfs_fd_give(fd, -1);
+
 	if (vfs_std_fd >= 0) {
 		close(vfs_std_fd);
 	}

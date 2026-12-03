@@ -59,7 +59,7 @@ static int worker(void *arg, uint64_t now)
 	return 50;
 }
 
-/* opens a RAM file and keeps it open (VFS_FD_TASK: closed when it is killed) */
+/* opens a RAM file and keeps it open (closed when it is killed) */
 static int opener_fd = -1;
 
 static int opener(void *arg, uint64_t now)
@@ -103,7 +103,7 @@ static vfs_fs_type_t pfs_type = {
 };
 
 /* waits for the gate with poll() on a handle of its own: asleep for long, woken when it opens,
-   its handle still open after the wake (VFS_FD_TASK: the wake is no task end) */
+   its handle still open after the wake (the wake is no task end) */
 static int waiter_fd = -1, waiter_own = -1, waiter_runs, waiter_kept;
 static uint64_t waiter_woken;
 
@@ -124,6 +124,33 @@ static int waiter(void *arg, uint64_t now)
 	waiter_woken = fake_us;
 	waiter_kept = (close(waiter_own) == 0);
 	return -1;
+}
+
+/* hand-over (LETS_IOC_GIVE): a task opens a file, starts a child and gives it the handle (or not),
+   then ends, as a command starting a link task does */
+static int giver_fd = -1, giver_child = -1, giver_gave = -1;
+static bool giver_give;
+
+static int giver(void *arg, uint64_t now)
+{
+	giver_fd = open((const char *)arg, O_WRONLY | O_CREAT, 0);
+	giver_child = task_pid(task_create("keeper", worker, NULL));
+	giver_gave = giver_give ? ioctl(giver_fd, LETS_IOC_GIVE, giver_child) : 1;
+	return -1; /* ends: what it still owns is closed */
+}
+
+/* a task whose stdout is a handle another task opened (it holds it as its stream) */
+static int streamer(void *arg, uint64_t now)
+{
+	return 50;
+}
+
+/* `std NODE` typed in a session that is killed later */
+static int session_ran;
+static int session(void *arg, uint64_t now)
+{
+	session_ran = (system("std sink2") == 0);
+	return 1000;
 }
 
 static int resets;
@@ -223,7 +250,7 @@ static int checks(void *arg, uint64_t now)
 		snprintf(buf, sizeof(buf), "/proc/%d", w);
 		CHECK(open(buf, O_RDONLY, 0) < 0 && open("/proc/x1", O_RDONLY, 0) < 0); /* a free slot */
 
-		/* a task that ends leaves its handles open, or (VFS_FD_TASK) they are closed with it */
+		/* what a task opened is closed with it, when it ends or is killed */
 		task_create("opener", worker, NULL);
 		CHECK(kill(slot_of("opener"), SIGTERM) == 0);
 		task_create("opener", opener, NULL);
@@ -237,11 +264,81 @@ static int checks(void *arg, uint64_t now)
 		}
 		CHECK(remove("/tmp/held") == -1); /* open: busy */
 		CHECK(kill(slot_of("opener"), SIGTERM) == 0);
-#if VFS_FD_TASK
-		CHECK(remove("/tmp/held") == 0);
-#else
-		CHECK(remove("/tmp/held") == -1 && close(opener_fd) == 0 && remove("/tmp/held") == 0);
-#endif
+		CHECK(remove("/tmp/held") == 0 && close(opener_fd) == -1);
+
+		/* given to a child: it survives the giver's end, and the child's kill closes it */
+		giver_give = true;
+		CHECK(task_create("giver", giver, "/tmp/g1") != NULL);
+		step = -10;
+		return 1;
+	}
+
+	if (step == -10) {
+		if (slot_of("giver") >= 0) {
+			return 1;
+		}
+		CHECK(giver_child >= 0 && giver_gave == 0 && slot_of("keeper") == giver_child);
+		CHECK(remove("/tmp/g1") == -1);	   /* still open: the keeper's */
+		CHECK(ioctl(giver_fd, LETS_IOC_GIVE, -1) == -1); /* not ours to give */
+		CHECK(kill(giver_child, SIGTERM) == 0 && remove("/tmp/g1") == 0 && close(giver_fd) == -1);
+
+		/* not given: closed with the task that opened it, the child has nothing */
+		giver_give = false;
+		CHECK(task_create("giver", giver, "/tmp/g2") != NULL);
+		step = -11;
+		return 1;
+	}
+
+	if (step == -11) {
+		if (slot_of("giver") >= 0) {
+			return 1;
+		}
+		CHECK(remove("/tmp/g2") == 0 && close(giver_fd) == -1);
+		CHECK(kill(giver_child, SIGTERM) == 0);
+
+		/* the rules: only to a running task, -1 is nobody, nobody's handle anyone may give */
+		int g = open("/tmp/g3", O_WRONLY | O_CREAT, 0);
+		int free_slot = giver_child; /* the keeper's slot, free again */
+		CHECK(g >= 0 && ioctl(g, LETS_IOC_GIVE, free_slot) == -1 && ioctl(g, LETS_IOC_GIVE, TASKS_MAX_COUNT) == -1);
+		CHECK(ioctl(g, LETS_IOC_GIVE, -2) == -1 && ioctl(99, LETS_IOC_GIVE, -1) == -1);
+		CHECK(ioctl(g, LETS_IOC_GIVE, -1) == 0 && ioctl(g, LETS_IOC_GIVE, task_get_current()) == 0);
+		CHECK(task_pid(NULL) == -1 && close(g) == 0 && remove("/tmp/g3") == 0);
+
+		/* held by two: a child holds the handle as its stdout; the owner's close gives up only its
+		   own reference (and the ownership), so its end later closes nothing of the child's */
+		g = open("/tmp/g4", O_WRONLY | O_CREAT, 0);
+		task_streams_t *ts = task_streams();
+		int8_t saved = ts->out;
+		ts->out = (int8_t)g;
+		task_t *child = task_create("streamer", streamer, NULL);
+		ts->out = saved;
+		CHECK(g >= 0 && child != NULL && close(g) == 0 && remove("/tmp/g4") == -1);
+		CHECK(write(g, "x", 1) == 1); /* the child's reference: open */
+		CHECK(kill(task_pid(child), SIGTERM) == 0 && remove("/tmp/g4") == 0);
+
+		/* the same with nobody's handle: its close leaves the child's hold */
+		g = open("/tmp/g5", O_WRONLY | O_CREAT, 0);
+		CHECK(ioctl(g, LETS_IOC_GIVE, -1) == 0);
+		ts->out = (int8_t)g;
+		child = task_create("streamer", streamer, NULL);
+		ts->out = saved;
+		CHECK(child != NULL && close(g) == 0 && remove("/tmp/g5") == -1); /* the stream's hold */
+		CHECK(kill(task_pid(child), SIGTERM) == 0 && remove("/tmp/g5") == 0);
+
+		/* `std` typed in a session: the console is nobody's, the session's kill leaves it */
+		CHECK(vfs_node_create("sink2", false, NULL, &sink_node) >= 0);
+		CHECK(task_create("session", session, NULL) != NULL);
+		step = -12;
+		return 1;
+	}
+
+	if (step == -12) {
+		if (!session_ran) {
+			return 1;
+		}
+		int console = vfs_console();
+		CHECK(console >= 0 && kill(slot_of("session"), SIGTERM) == 0);
+		CHECK(vfs_console() == console && vfs_fd_node(console) != NULL);
 
 		/* poll(): ready now, or a task woken when the node gets ready */
 		CHECK(vfs_node_create("gate", false, NULL, &gate_node) >= 0);

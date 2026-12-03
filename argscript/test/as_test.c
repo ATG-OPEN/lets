@@ -172,16 +172,37 @@ task_t *task_create(const char *name, int (*entry)(void *arg, uint64_t system_ti
 	return NULL;
 }
 
-/* LETS_IOC_TASK: handles the kernel closes when their task ends or is killed */
+/* the kernel: a handle belongs to the task that opened it and is closed when that task ends or is
+   killed (modelled for the message port, fd 20); LETS_IOC_GIVE gives it to another task or nobody */
 static int owned_fd[8], owned_by[8], owned_n;
+
+static void own(int fd, int slot)
+{
+	for (int k = 0; k < owned_n; k++) {
+		if (owned_fd[k] == fd) {
+			owned_fd[k] = owned_fd[--owned_n];
+			owned_by[k] = owned_by[owned_n];
+			break;
+		}
+	}
+	if (slot >= 0 && owned_n < 8) {
+		owned_fd[owned_n] = fd;
+		owned_by[owned_n++] = slot;
+	}
+}
 
 int t_ioctl(int fd, unsigned long request, ...)
 {
-	if (request != LETS_IOC_TASK || current < 0 || owned_n >= 8) {
+	va_list ap;
+	int slot;
+
+	if (request != LETS_IOC_GIVE) {
 		return -1;
 	}
-	owned_fd[owned_n] = fd;
-	owned_by[owned_n++] = current;
+	va_start(ap, request);
+	slot = va_arg(ap, int);
+	va_end(ap);
+	own(fd, slot);
 	return 0;
 }
 
@@ -438,6 +459,7 @@ int t_open(const char *path, int flags, ...)
 		if (port_open)
 			return -1; /* one owner */
 		port_open = true;
+		own(20, current); /* the opener's */
 		return 20;
 	}
 	if (strcmp(path, "/drn/.193") == 0 || strcmp(path, "/drn/.195") == 0)
@@ -1316,7 +1338,7 @@ static void test_port(void)
 	run_tasks(5);
 	expect("recv: one port per script", out, "{t line 2: one port only}");
 
-	/* a server stopped by kill: the kernel closes its port (marked LETS_IOC_TASK; it stayed open
+	/* a server stopped by kill: the kernel closes its port (the script task's own; it stayed open
 	   until a reset before, board 2026-12-02), once */
 	reset();
 	port_closes = 0;

@@ -33,6 +33,12 @@ static int sys_run(void *args, uint64_t system_time)
 	sys_out_length = 0;
 	sys_output = vfs_node_open(sys_index, O_WRONLY);
 
+	/* the stream holds it (let go when this task ends; a task the command starts holds its own):
+	   nobody's handle, else this task's end would close it a second time. The stdout it
+	   inherited (and held) is let go: it is not its stream any more */
+	vfs_fd_give(sys_output, -1);
+	vfs_fd_drop(s->out);
+
 	s->out = (int8_t)sys_output;
 	s->terminal = 0;
 

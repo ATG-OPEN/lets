@@ -331,7 +331,8 @@ typedef struct {
 	unsigned int position;	   /* a node's read position */
 	uint8_t holders;	   /* 0: a free entry */
 	uint8_t flags;		   /* open()'s access mode, and VFS_FD_PEER */
-	int8_t task; /* closed when this task ends (VFS_FD_TASK: its opener; LETS_IOC_TASK), -1: none */
+	int8_t task;	   /* its owner, closed when it ends or is killed: the opener, or the task it
+			      was given to (vfs_fd_give(), ioctl LETS_IOC_GIVE); -1: nobody */
 #if VFS_POLL
 	int8_t waiter;	/* a task poll() wakes when it gets ready, -1: none */
 	uint8_t events; /* what it waits for */
@@ -431,11 +432,21 @@ vfs_node_t *vfs_fd_node(int handle);
 /** @brief One more holder of @p handle: close() has to be called once more. */
 void vfs_fd_hold(int handle);
 
-/** @brief @p handle is closed when the running task ends or is killed (ioctl LETS_IOC_TASK). @return 0 or -1. */
-int vfs_fd_own(int handle);
+/**
+ * @brief Gives @p handle to the task in slot @p slot (-1: nobody): it is closed when that task ends
+ * or is killed, no longer when the giver does (ioctl LETS_IOC_GIVE). Only its owner gives it, or
+ * anyone while it belongs to nobody; @p slot must be a running task. @return 0 or -1.
+ */
+int vfs_fd_give(int handle, int slot);
 
-/** @brief Lets go of @p handle; the last close commits a file, or calls the node's close handler. @return 0 or -1. */
+/**
+ * @brief close(): lets go of @p handle; the last close commits a file, or calls the node's close
+ * handler. The owner closing while other holders remain gives up the ownership. @return 0 or -1.
+ */
 int vfs_fd_close(int handle);
+
+/** @brief One holder of @p handle less (a task's stream), its ownership untouched. @return 0 or -1. */
+int vfs_fd_drop(int handle);
 
 /**
  * @brief Gives @p handle up without finishing it: a file keeps what it had before,

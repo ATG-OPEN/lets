@@ -183,8 +183,14 @@ int ioctl(int fd, unsigned long request, ...)
 {
 	errno = EINVAL;
 
-	if (request == LETS_IOC_TASK) {
-		return vfs_fd_own(vfs_stream(fd));
+	if (request == LETS_IOC_GIVE) {
+		va_list ap;
+
+		va_start(ap, request);
+		int slot = va_arg(ap, int);
+		va_end(ap);
+
+		return vfs_fd_give(vfs_stream(fd), slot);
 	}
 
 	return (request == LETS_IOC_ABORT) ? vfs_file_abort(vfs_stream(fd)) : -1;
@@ -219,14 +225,17 @@ void vfs_streams_hold(int in, int out)
 	vfs_fd_hold(out);
 }
 
+/* the kernel: a task that stopped lets its streams go (a hold, never the owner's own open) */
 void vfs_streams_close(int in, int out)
 {
-	if (in >= 0) {
-		close(in);
-	}
+	int fd[2] = {in, out};
 
-	if (out >= 0) {
-		close(out);
+	for (int i = 0; i < 2; i++) {
+		if (fd[i] >= 0 && fd[i] == posix_stdout_fd) {
+			vfs_stdout_flush();
+		}
+
+		vfs_fd_drop(fd[i]);
 	}
 }
 
@@ -509,7 +518,14 @@ int __attribute__((__section__(".libc.system"))) system(const char *input)
 	s->out = saved.out;
 	s->terminal = saved.terminal;
 
-	vfs_streams_close(in, out);
+	/* the redirections are this task's own opens (a task the command started holds its own) */
+	if (in >= 0) {
+		close(in);
+	}
+
+	if (out >= 0) {
+		close(out);
+	}
 	errno = e;
 
 	return r;

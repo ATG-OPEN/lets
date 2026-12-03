@@ -33,9 +33,11 @@ int lets_spawn(const char *name, lets_step_t step, void *ctx)
 	}
 	s->step = step;
 	s->ctx = ctx;
-	if (task_create(name, run, s) == NULL) {
+	task_t *t = task_create(name, run, s);
+
+	if (t == NULL) {
 		free(s);
 		return -1;
 	}
-	return 0;
+	return task_pid(t);
 }

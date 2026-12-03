@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -416,7 +417,9 @@ int ft_main(int argc, char *argv[])
 	s->fd = open(node, O_RDWR, 0);
 	ft_init(&s->ft, &ftd_ops, s, s->free_dir);
 
-	if (s->fd < 0 || (s->dot < 0 && s->link == NULL) || lets_spawn("ft", ftd_step, s) < 0) {
+	int pid = (s->fd < 0 || (s->dot < 0 && s->link == NULL)) ? -1 : lets_spawn("ft", ftd_step, s);
+
+	if (pid < 0) {
 		if (s->fd >= 0) {
 			close(s->fd);
 		}
@@ -432,6 +435,12 @@ int ft_main(int argc, char *argv[])
 		free(s);
 		printf("ft: cannot start on %s\n", node);
 		return -1;
+	}
+
+	/* the port (or tty) is the task's: `kill ft` closes it and a new ft gets it */
+	ioctl(s->fd, LETS_IOC_GIVE, pid);
+	if (s->dot >= 0) {
+		ioctl(s->dot, LETS_IOC_GIVE, pid);
 	}
 
 	return 0;

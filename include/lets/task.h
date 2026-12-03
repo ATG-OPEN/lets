@@ -23,6 +23,12 @@ typedef struct task task_t;
  */
 task_t *task_create(const char *name, int (*entry)(void *arg, uint64_t system_time), void *arg);
 
+/**
+ * @brief The ID of task @p t (`top`'s ID, kill()'s pid): what ioctl(fd, LETS_IOC_GIVE, ID) gives an
+ * open handle to (<sys/ioctl.h>). @return It, or -1 for NULL.
+ */
+int task_pid(const task_t *t);
+
 /** @brief malloc() whose block belongs to the running task: freed when the task ends. */
 void *task_alloc(size_t size);
 

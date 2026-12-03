@@ -8,7 +8,7 @@
 
 #include "task.h"
 #include "alloc.h"
-#include "../lib/posix.h" /* VFS_FD_TASK */
+#include "../lib/posix.h" /* VFS_POLL */
 
 #include <stdint.h>
 #include <errno.h>
@@ -323,6 +323,11 @@ task_t *task_create(const char *name, int (*entry)(void *arg, uint64_t system_ti
 	}
 
 	return NULL;
+}
+
+int task_pid(const task_t *t)
+{
+	return (t != NULL && t >= task_table && t < task_table + task_table_max) ? (int)(t - task_table) : -1;
 }
 
 float task_get_loop_time(void)

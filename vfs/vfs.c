@@ -989,7 +989,7 @@ static int vfs_fd_new(const vfs_fs_type_t *type, void *fs, void *object, int fla
 			f->position = 0;
 			f->holders = 1;
 			f->flags = (uint8_t)(flags & O_ACCMODE);
-			f->task = VFS_FD_TASK ? (int8_t)task_get_current() : -1;
+			f->task = (int8_t)task_get_current(); /* its opener's: closed when it ends */
 #if VFS_POLL
 			f->waiter = -1;
 #endif
@@ -1190,7 +1190,9 @@ void vfs_fd_hold(int handle)
 	}
 }
 
-int vfs_fd_close(int handle)
+/* one holder less, whoever it was (a stream a task held, or the owner's own open); the last one
+   commits a file or calls the node's close handler */
+int vfs_fd_drop(int handle)
 {
 	vfs_fd_t *f = vfs_fd(handle);
 
@@ -1220,6 +1222,19 @@ int vfs_fd_close(int handle)
 	return r;
 }
 
+/* close(): the owner closing its own open while streams of other tasks still hold the handle
+   gives up the ownership with it, so its end does not close a holder's reference */
+int vfs_fd_close(int handle)
+{
+	vfs_fd_t *f = vfs_fd(handle);
+
+	if (f != NULL && f->holders > 1 && f->task == task_get_current()) {
+		f->task = -1;
+	}
+
+	return vfs_fd_drop(handle);
+}
+
 #if VFS_POLL
 /* task @p slot waits for no handle any more */
 static void vfs_poll_forget(int slot)
@@ -1231,8 +1246,8 @@ static void vfs_poll_forget(int slot)
 #endif
 
 /* the kernel: task @p slot has ended (returned < 0 or killed); it waits for nothing now, and
- * what it opened and did not close is closed: all of it with VFS_FD_TASK, else what it marked
- * with LETS_IOC_TASK */
+   what it owns (what it opened and did not close or give away, and what was given to it) is
+   closed: its own reference only, a stream another task holds stays open for that task */
 void vfs_task_end(int slot)
 {
 #if VFS_POLL
@@ -1242,22 +1257,24 @@ void vfs_task_end(int slot)
 		vfs_fd_t *f = &vfs_fds[k];
 
 		if (f->holders > 0 && f->task == slot) {
-			f->task = -1; /* its own open only: other holders keep theirs */
-			vfs_fd_close(VFS_FD_FIRST + (int)k);
+			f->task = -1;
+			vfs_fd_drop(VFS_FD_FIRST + (int)k);
 		}
 	}
 }
 
-int vfs_fd_own(int handle)
+int vfs_fd_give(int handle, int slot)
 {
 	vfs_fd_t *f = vfs_fd(handle);
 	int t = task_get_current();
 
-	if (f == NULL || t < 0) {
+	/* only its owner (or anyone, while it belongs to nobody) gives it; to a task that runs */
+	if (f == NULL || (f->task >= 0 && f->task != t) || slot < -1 || slot >= (int)task_table_max ||
+	    (slot >= 0 && (task_table[slot].state == TASK_UNUSED || task_table[slot].state == TASK_STOPPING))) {
 		return -1;
 	}
 
-	f->task = (int8_t)t;
+	f->task = (int8_t)slot;
 
 	return 0;
 }

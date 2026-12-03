@@ -18,6 +18,9 @@
 #include "../bin/shell.h"
 #include "../vfs/vfs.h"
 #include "../argscript/argscript.h"
+#include "../include/lets-app.h"
+
+#include <sys/ioctl.h>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -188,6 +191,55 @@ static int fds_used(void)
 	for (unsigned i = 0; i < vfs_fds_max; i++)
 		k += vfs_fds[i].holders > 0;
 	return k;
+}
+
+/* ---- a C program as tty-link, netsh, io: main() opens its DRN port and gives it to its task ---- */
+
+static int cprog_port = -1, cprog_dot = -1;
+
+static int cprog_step(void *ctx)
+{
+	(void)ctx;
+	return 50;
+}
+
+/* cprog [-n]: -n does not give the port (it stays the typing session's) */
+static int cprog_main(void *args, int argc, char *argv[])
+{
+	(void)args;
+	cprog_dot = open("/drn/.196", O_RDWR, 0);
+	cprog_port = open("/drn/196", O_RDWR, 0);
+	if (cprog_port < 0 || cprog_dot < 0) {
+		printf("cprog: busy\n");
+		close(cprog_port);
+		close(cprog_dot);
+		return -1;
+	}
+	int pid = lets_spawn("cprog", cprog_step, NULL);
+	if (pid < 0) {
+		close(cprog_port);
+		close(cprog_dot);
+		return -1;
+	}
+	if (argc == 1) {
+		ioctl(cprog_port, LETS_IOC_GIVE, pid);
+		ioctl(cprog_dot, LETS_IOC_GIVE, pid);
+	}
+	printf("cprog %d\n", pid);
+	return 0;
+}
+
+/* the session: the shell task whose input is /dev/sh */
+static int session_slot(void)
+{
+	for (unsigned i = 0; i < task_table_max; i++) {
+		vfs_node_t *n = vfs_fd_node(task_table[i].streams.in);
+
+		if (task_table[i].state != TASK_UNUSED && strcmp(task_table[i].info.name, "shell") == 0 &&
+		    n != NULL && strcmp(n->name, "sh") == 0)
+			return (int)i;
+	}
+	return -1;
 }
 
 /* ---- the stages ---- */
@@ -379,7 +431,7 @@ static int checks_task(void *arg, uint64_t now)
 	case 32:
 		CHECK(ends("/$ "));
 
-		/* 6: a script serving a port, killed: its handle closed (VFS_FD_TASK 0), the port free
+		/* 6: a script serving a port, killed: its handle closed (the task's own), the port free
 		   for the next owner, no handle left */
 		CHECK(mkdir("/drn", 0) == 0);
 		CHECK(vfs_node_create("/drn/196", false, NULL, &app_port) >= 0 &&
@@ -480,6 +532,50 @@ static int checks_task(void *arg, uint64_t now)
 	case 46:
 		CHECK(strstr(out_b, "usage: as FILE") != NULL && strstr(out_b, "bad line 2: end without block\n") != NULL);
 		CHECK(strstr(out_b, "-as") == NULL && ends("$ "));
+		/* 10: kill semantics (owner 2026-12-03): a C program started on the session owns its port
+		   (given by main()); the session's kill leaves it, the program's kill frees it */
+		vfs_register_app("cprog", cprog_main);
+		t0 = (uint64_t)fds_used();
+		CHECK(port_holders == 0);
+		clear();
+		feed("cprog\n");
+		LATER(200);
+	case 47:
+		CHECK(running("cprog") && port_holders == 1 && strstr(out_b, "cprog ") != NULL);
+		/* the session ends (killed): the console is not its, the sh streams go, the port stays */
+		CHECK(session_slot() >= 0 && kill(session_slot(), 9) == 0 && session_slot() < 0);
+		CHECK(running("cprog") && port_holders == 1);
+		/* a new session: password, the program killed, started again on the free port */
+		CHECK(system("shell < /dev/sh > /dev/sh") == 0 && session_slot() >= 0);
+		peer_next = 1;
+		clear();
+		feed("123456\nkill cprog\n");
+		LATER(300);
+	case 48:
+		CHECK(!running("cprog") && port_holders == 0);
+		clear();
+		feed("cprog\n");
+		LATER(200);
+	case 49:
+		CHECK(running("cprog") && port_holders == 1 && strstr(out_b, "busy") == NULL);
+		/* logout and in again: the program keeps running, killed after that */
+		clear();
+		feed("logout\n");
+		LATER(200);
+	case 50:
+		feed("123456\nkill cprog\necho done\n");
+		LATER(2500);
+	case 51:
+		CHECK(strstr(out_b, "done\n") != NULL && !running("cprog") && port_holders == 0);
+		/* not given (-n): the port is the session's and goes with the session's kill */
+		clear();
+		feed("cprog -n\n");
+		LATER(200);
+	case 52:
+		CHECK(running("cprog") && port_holders == 1);
+		CHECK(kill(session_slot(), 9) == 0 && port_holders == 0 && running("cprog"));
+		CHECK(system("kill cprog") == 0 && !running("cprog"));
+		CHECK(fds_used() == (int)t0 - 2); /* the killed session's two sh streams */
 		fprintf(stderr, "netsh: %d checks, %d failed\n", checks, fails);
 		exit(fails ? 1 : 0);
 	}

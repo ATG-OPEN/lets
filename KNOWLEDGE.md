@@ -98,10 +98,19 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   returns its sleep: `if (poll(&p, 1, 1000) == 0) return 1000;`. Nodes tell with
   `vfs_handler_t.poll_handler` (PIC24/EFR32/nRF52/host ttys have one; none = always ready).
   /proc/mounts + `statvfs()` (df).
-- **VFS_FD_TASK** (0 by default): 1 closes what a task opened when it ends or is killed (each handle
-  remembers its opener); with 0 only what a task marked `ioctl(fd, LETS_IOC_TASK)` (ArgScript's
-  port and stream node; +1 B RAM a handle). Off by default because a command may open a handle and hand it to a task
-  it starts; the whole host suite passes with it on. Floor build +117 B, +16 B RAM.
+- **Handles belong to tasks** (owner 2026-12-03, "way A"; always, no switch): what a task opens is
+  closed when it ends or is killed, as a process's files on Linux (`vfs_fd_t.task`, `vfs_task_end()`
+  from `task_release()`). Opened with no task running (start-up, rc before `tasks_start()`):
+  nobody's, open until `close()`. A handle meant for another task is given explicitly:
+  `ioctl(fd, LETS_IOC_GIVE, pid)` (`vfs_fd_give()`; pid from `lets_spawn()`, which returns it, or
+  `task_pid(task_create(...))`; -1 = nobody). Only the owner gives (or anyone while nobody owns it),
+  only to a running task; give right after starting the task (no task runs in between). Streams:
+  a task holds what it inherits (`holders`) and `vfs_streams_close()` lets the hold go
+  (`vfs_fd_drop()`, never the ownership); `close()` by the owner while others hold the handle gives
+  up the ownership with its reference, so the owner's end closes nothing a child holds.
+  Given today: every program's port/tty (`lets_spawn` + GIVE: tty-link, netsh, io, events,
+  time-sync, vpl, ft), `update FILE`'s file; nobody's: `std`'s console, /sys's output (its stream
+  holds it), ArgScript's script-file cache. `0x4C02` (LETS_IOC_TASK) is retired.
 - **Shell:** `std [-t] NODE` moves the shell (terminal or link mode), `;` separates commands, a
   command ending in ` &` runs without the shell waiting for its task (2026-12-02; `as FILE` typed
   waits for the script, `as FILE &` does not),
@@ -262,7 +271,6 @@ The POSIX line (branch `posix-line`, 2026-11-19), still open:
 - The shell keeps its kernel calls: `task_streams()` (redirect / terminal of `shell -t`),
   `vfs_stream(0)` (did `std` move the input), `vfs_peer_changed()` (password), `vfs_console()`,
   `task_stop_byname()` for Ctrl-C, the node table for Tab. It is the login and init of LETS.
-- `VFS_FD_TASK` is off by default.
 - PIC24M has 9 B of flash left (with `VFS_PROC=0`); DEMO top: 4.8 ms a call (2.2 ms before).
 
 From the 2026-11 code review, open:
@@ -292,9 +300,8 @@ Other:
 - `make test`: `test_kernel` period checks (lines 333, 725) fail on a heavily loaded Mac (real clock), on main too.
 - One shared stack: on a full PIC24 board about 720 B; `printf()` takes up to 350 B.
 - The default shell password `123456` is public: every product must set its own.
-- ArgScript: `kill` of a server script closes its port and stream node (2026-12-02: the handles are
-  marked `ioctl(fd, LETS_IOC_TASK)`, closed by the kernel at the task's end or kill, any
-  VFS_FD_TASK). The app slot of a `.N` the script's `touch` made stays: `rm /drnp/.N` gives it back.
+- ArgScript: `kill` of a server script closes its port and stream node (the script task opened
+  them: closed by the kernel at the task's end or kill). The app slot of a `.N` the script's `touch` made stays: `rm /drnp/.N` gives it back.
 - ArgScript: a script run by its name (vfs interpreter) gets no `$1..$9`: `posix_run_script()`
   passes only {"exec", path, name} (owner decision open: forward argv, or argcmd only).
 - `port/pic24/pin.c` and `spi1.c` are compiled (XC16) and linked into a trial pic24m-universal image
@@ -311,6 +318,17 @@ Other:
 
 ## History
 
+- 2026-12-03 (universal-20261202, owner decision "way A"): every handle belongs to the task that
+  opened it and is closed when that task ends or is killed (`VFS_FD_TASK` removed, always on);
+  explicit hand-over `ioctl(fd, LETS_IOC_GIVE, pid)` / -1 nobody (`vfs_fd_give()`, `task_pid()`,
+  `lets_spawn()` returns the pid); streams let go with `vfs_fd_drop()` (no ownership change);
+  `close()` by the owner of a handle others hold gives up the ownership. Given: ft, `update FILE`,
+  and in drn-programs tty-link, netsh, io, events, time-sync, vpl; nobody's: `std`, /sys's output,
+  ArgScript's file cache. /sys's task let go of the stdout it inherited (a hold leaked per line).
+  Tests: test_proc (give, end, kill, two holders, `std` in a killed session), test_netsh (a C
+  program's port across the session's kill, logout/login, restart after kill), test_ft_attack
+  (kill closes ft's handles). XC16: re-run `tools/xc16-install.sh` (posix.h, lets/task.h, lets-app.h).
+
 - 2026-12-02 (universal-20261202, board findings on a PIC24 SCU-IO over netsh): `passwd -h` refused;
   shell lines over 127 characters refused whole (also `rc`); top -d / waited tasks stop on q/Q, a
   line, `logout` and a new party (no flood of the next login), a clean line before the prompt; the
@@ -318,7 +336,7 @@ Other:
   refuse; `kill` of a script closes its port (`LETS_IOC_TASK`); `as FILE` typed runs in the
   foreground, ` &` backgrounds any command; `shell` on its own shell's input refused; one plain node
   a name; script errors name the script. tests/test_netsh.c (a netsh model). XC16: re-run
-  `tools/xc16-install.sh` (include/lets/posix.h has LETS_IOC_TASK); pic24m-universal +2.4 KB flash,
+  `tools/xc16-install.sh` (include/lets/posix.h had LETS_IOC_TASK, now LETS_IOC_GIVE); pic24m-universal +2.4 KB flash,
   +70 B RAM. ft with only the default password: refused without / with a wrong LOGIN (test_ft);
   `passwd -` still switches the password OFF (ft and netsh open): owner decision open.
   Decided the same day: `passwd -` restores the default (`123456`), never off; ft outside the free
@@ -364,13 +382,13 @@ Other:
   plain else, `else if` in a case and `if` / `while` without a condition are errors; a quote opens
   only at a word's start for comments; `$abcdefgh` is unknown; `$0` of a `run` task is its name.
   Kernel: `vfs_poll_wake()` clears only the waiter (it called `vfs_task_end()`, which with
-  `VFS_FD_TASK=1` closed every handle of the woken task).
+  handle ownership on closed every handle of the woken task).
 
 - 2026-11-19 (branch `posix-line`): programs above a POSIX line. Chip code only in `port/*`
   (stack hooks, `reboot()`, PIC24 tty/uuid/flash24 moved); /tmp under vfs; the file commands and
   ed in `bin/`; `lib/posix.h` (chdir, getcwd, mkdir, remove, rename, mount, umount, sync, fsync,
   isatty, kill); /proc (`VFS_PROC`) for top and kill; argscript without kernel internals;
-  `VFS_FD_TASK`. Board projects change paths (README "On the MCU").
+  handle ownership (then `VFS_FD_TASK`, a switch; always on since 2026-12-03). Board projects change paths (README "On the MCU").
 
 - 2026-11: published (Apache 2.0); shell password and new-peer signal; `;` in the shell (4926db7);
   review fixes (43f8561); link-mode prompt (8131f4a).

@@ -827,6 +827,11 @@ static int fw_update(const char *path, bool check_only)
 		return -1;
 	}
 
+	/* the file is the job's: closed also when `kill update` stops it */
+	if (f->fd >= 0) {
+		ioctl(f->fd, LETS_IOC_GIVE, task_pid(fw_task));
+	}
+
 	fw = f;
 	shell_wait(fw_task);
 

@@ -417,9 +417,8 @@ Good to know:
   stream (below).
 - **Shell output goes to the script's stdout**, not to the sender: a command in a server prints
   where the shell prints. Answer with `send` / `write`.
-- **`kill` of a server** stops the task at once: its port handle is closed by the kernel only with
-  `VFS_FD_TASK=1`; otherwise the port stays open (claimed) until reboot. End a server by a message
-  it answers with `exit`, or build with `VFS_FD_TASK=1`.
+- **`kill` of a server** stops the task at once: the kernel closes its port handle (the script's
+  task opened it), so a new server gets the port. Its `.N`'s app slot stays (`rm /drn/.N`).
 - **A client** writes the server's path to its own port's `.N` (`write /drn/.200 193`), sends with
   `send /drn/200 ...`, and receives the answer with `recv /drn/200`. A `send` to a port the script
   does not hold opens it for that one write.

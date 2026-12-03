@@ -423,9 +423,10 @@ typedef struct {
 	void *ctx;
 } spawn_head_t;
 
-/* `kill ft` and start it again. A killed LETS program keeps its heap (lets_spawn() leaves it to
-   the task that started it) and, without VFS_FD_TASK, its descriptors: this test gives them back
-   by hand so that hundreds of restarts fit; kill_leak() measures what a board loses. */
+/* `kill ft` and start it again. Its port and node were given to its task (LETS_IOC_GIVE): the
+   kill closed them. A killed LETS program keeps its heap (lets_spawn() leaves it to the task that
+   started it): this test gives that back by hand so that hundreds of restarts fit; kill_leak()
+   measures what a board loses. */
 static void restart(const char *cmd)
 {
 	if (ft_slot >= 0 && task_table[ft_slot].state != TASK_UNUSED) {
@@ -433,9 +434,9 @@ static void restart(const char *cmd)
 		ftd_head_t *s = sp->ctx;
 
 		(void)task_stop_byname("ft");
-		close(s->fd);
+		CHECK(close(s->fd) == -1); /* closed with the task */
 		if (s->dot >= 0) {
-			close(s->dot);
+			CHECK(close(s->dot) == -1);
 		}
 		free(s->link);
 		free(s);
@@ -451,8 +452,8 @@ static void kill_leak(void)
 	(void)task_stop_byname("ft");
 	size_t after = alloc_free_size();
 
-	printf("  INFO: `kill ft` gives back %ld bytes of heap (VFS_FD_TASK=%d)\n", (long)after - (long)before,
-	       VFS_FD_TASK);
+	printf("  INFO: `kill ft` gives back %ld bytes of heap (its handles closed with it)\n",
+	       (long)after - (long)before);
 	ft_slot = -1;
 }
 

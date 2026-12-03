@@ -52,5 +52,11 @@ int echo_main(int argc, char *argv[])
 	if (argc < 2 || stat(argv[1], &st) < 0 || (fd = open(argv[1], O_RDWR, 0)) < 0)
 		return -1;
 	(void)ioctl(fd, 0);
-	return lets_spawn("echo", step, NULL);
+	int pid = lets_spawn("echo", step, NULL);
+
+	if (pid < 0) {
+		close(fd);
+		return -1;
+	}
+	return ioctl(fd, LETS_IOC_GIVE, pid); /* the task's: closed when it ends or is killed */
 }

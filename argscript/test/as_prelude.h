@@ -42,6 +42,6 @@ int t_printf(const char *format, ...);
 char *t_getcwd(char *buf, size_t size);
 int t_poll(struct pollfd *fds, nfds_t n, int timeout);
 int t_ioctl(int fd, unsigned long request, ...);
-#define LETS_IOC_TASK 0x4C02u
+#define LETS_IOC_GIVE 0x4C03u
 
 #endif

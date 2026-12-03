@@ -100,6 +100,7 @@ port/cortex-m/prelude.h`, which renames the kernel's `open`, `read`, ... to `k_*
 /* echo.c: answers what comes to /drn/N, a LETS program and a POSIX one */
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 #include <lets-app.h>
@@ -120,9 +121,17 @@ static int step(void *ctx)
 
 int echo_main(int argc, char *argv[])
 {
+	int pid;
+
 	if (argc != 2 || (fd = open(argv[1], O_RDWR, 0)) < 0)
 		return -1;
-	return lets_spawn("echo", step, NULL);   /* the step runs as the task "echo" */
+	pid = lets_spawn("echo", step, NULL);    /* the step runs as the task "echo" */
+	if (pid < 0) {
+		close(fd);
+		return -1;
+	}
+	/* fd is the task's now: closed when it ends or is killed, not with the shell that typed it */
+	return ioctl(fd, LETS_IOC_GIVE, pid);
 }
 ```
 
@@ -138,7 +147,9 @@ vfs_register_app("/opt/echo", LETS_COMMAND_OF(echo_main));
 ```
 
 Why a step and not a loop in `main()`: LETS tasks are cooperative (one stack), so `main()` returns
-after it has started the task; `lets_spawn()` is the one LETS-specific call a program makes.
+after it has started the task; `lets_spawn()` is the one LETS-specific call a program makes, and
+`ioctl(fd, LETS_IOC_GIVE, pid)` hands what `main()` opened to that task (a handle belongs to the
+task that opened it and is closed when that task ends or is killed, as a process's files on Linux).
 
 ## LETS's own programs
 

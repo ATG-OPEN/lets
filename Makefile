@@ -49,12 +49,9 @@ build/test_storage: tests/test_storage.c $(KERNEL) | build
 build/test_sleep: tests/test_sleep.c $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_sleep.c $(KERNEL) -o $@
 
-# the POSIX line: /proc, kill(), reboot(), top; and the same without the /proc mount
+# the POSIX line: /proc, kill(), reboot(), top; handles closed with their task, LETS_IOC_GIVE
 build/test_proc: tests/test_proc.c $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_proc.c $(KERNEL) -o $@
-
-build/test_proc_fd: tests/test_proc.c $(KERNEL) | build
-	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) -DVFS_FD_TASK=1 tests/test_proc.c $(KERNEL) -o $@
 
 # the scheduler's watchdog (LETS_WDT) on a fake clock and a fake watchdog
 build/test_wdt: tests/test_wdt.c $(KERNEL) | build
@@ -126,9 +123,9 @@ build/test_top: tests/test_top.c $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_top.c $(KERNEL) -o $@
 
 # the shell behind netsh (a port that takes what fits): too long lines, top -d's stops, the
-# session's end (board findings 2026-12-02)
-build/test_netsh: tests/test_netsh.c argscript/argscript.c $(KERNEL) | build
-	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_netsh.c argscript/argscript.c $(KERNEL) -lm -o $@
+# session's end (board findings 2026-12-02); a C program's port given to its task, kill of the session
+build/test_netsh: tests/test_netsh.c argscript/argscript.c lib/app.c $(KERNEL) | build
+	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_netsh.c argscript/argscript.c lib/app.c $(KERNEL) -lm -o $@
 
 # tester 2026-12-02: attacks on send / recv / take on stream nodes, sum8 / xor8 / msg, the SPI node
 build/test_core_attack: tests/test_core_attack.c vfs/dev/spidev.c argscript/argscript.c $(KERNEL) | build
@@ -143,7 +140,7 @@ build/test_ft: tests/test_ft.c $(VFS) $(FT) lib/ft.h lib/sha256.h build/ft_pipe.
 	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DSHELL_PASSWORD_HMAC=1 tests/test_ft.c $(VFS) $(FT) build/ft_pipe.o -o $@
 
 build/test_ft_attack: tests/test_ft_attack.c $(VFS) $(FT) lib/ft.h lib/sha256.h build/ft_pipe.o | build
-	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DSHELL_PASSWORD_HMAC=1 -DVFS_FD_TASK=1 tests/test_ft_attack.c $(VFS) $(FT) build/ft_pipe.o -o $@
+	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DSHELL_PASSWORD_HMAC=1 tests/test_ft_attack.c $(VFS) $(FT) build/ft_pipe.o -o $@
 
 build/test_ft_nohmac: tests/test_ft.c $(VFS) $(FT) lib/ft.h lib/sha256.h build/ft_pipe.o | build
 	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DTEST_NO_HMAC tests/test_ft.c $(VFS) $(FT) build/ft_pipe.o -o $@
@@ -166,13 +163,12 @@ LIBS    = $(wildcard lib/*.c) $(wildcard opt/*.c)
 libs: | build
 	for f in $(LIBS); do $(CC) $(CFLAGS) $(PRELUDE) -Werror -c $$f -o build/$$(basename $$f .c).o || exit 1; done
 
-test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_proc_fd build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_pin build/test_i2c build/test_binopt build/test_top build/test_netsh build/test_core_attack build/test_ft build/test_ft_nohmac build/test_ft_attack build/test_fwup build/test_fwup_attack build/test_ft_fw libs
+test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_pin build/test_i2c build/test_binopt build/test_top build/test_netsh build/test_core_attack build/test_ft build/test_ft_nohmac build/test_ft_attack build/test_fwup build/test_fwup_attack build/test_ft_fw libs
 	./build/test_kernel
 	./build/test_storage
 	./build/test_sleep
 	./build/test_wdt
 	./build/test_proc
-	./build/test_proc_fd
 	./build/test_vfs
 	./build/as_test
 	./build/test_nrf52

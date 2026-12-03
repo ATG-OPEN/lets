@@ -17,8 +17,21 @@
  *     ...
  *     return poll(&p, 1, 1000) ? 0 : 1000;
  * }
- * int echo_main(int argc, char *argv[]) { ...; return lets_spawn("echo", step, ctx); }
+ * int echo_main(int argc, char *argv[])
+ * {
+ *     int fd = open("/dev/ttyS1", O_RDWR), pid;
+ *     ...
+ *     pid = lets_spawn("echo", step, ctx);
+ *     if (pid < 0) { close(fd); return -1; }
+ *     ioctl(fd, LETS_IOC_GIVE, pid);   // <sys/ioctl.h>: fd is the task's now
+ *     return 0;
+ * }
  * @endcode
+ * Every handle belongs to the task that opened it and is closed when that task ends or is killed
+ * (main() runs in the task of whoever typed the command: a shell session, or nobody at start-up).
+ * A handle main() opens for the step is given to the step's task with LETS_IOC_GIVE right after
+ * lets_spawn(), so that `kill NAME` closes it (a DRN port is free again for a new start) and the
+ * end of the shell that started it does not.
  * The board makes NAME_main a command with LETS_COMMAND() (vfs.h is the board's, not the program's).
  */
 #ifndef LETS_APP_H
@@ -27,7 +40,10 @@
 /** A program's step: the ms until it must run again, 0 at once, -1 it ends. */
 typedef int (*lets_step_t)(void *ctx);
 
-/** @brief Runs @p step(@p ctx) as the task @p name (`top`, `kill NAME`). @return 0, -1 none free. */
+/**
+ * @brief Runs @p step(@p ctx) as the task @p name (`top`, `kill NAME`). @return The task's ID (>= 0,
+ * for LETS_IOC_GIVE), -1 when no task slot is free.
+ */
 int lets_spawn(const char *name, lets_step_t step, void *ctx);
 
 /**

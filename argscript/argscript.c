@@ -457,6 +457,9 @@ static unsigned int as_read_file(as_state_t *s, uint16_t at, char *buf, unsigned
 		as_file_close();
 		as_fd = open(s->path, O_RDONLY, 0);
 		as_fd_of = (as_fd >= 0) ? s : NULL;
+		/* one cache for every script: nobody's, closed here when another script reads (owned by
+		   this task, a kill would close it and leave as_fd naming a handle someone reopens) */
+		ioctl(as_fd, LETS_IOC_GIVE, -1);
 	}
 
 	/* gone, or no heap for the handle now: counted, as_task() tries again */
@@ -1408,10 +1411,8 @@ static int as_attach(as_state_t *s, const char *node)
 		return 1;
 	}
 
-	/* closed by the kernel also when the script is killed (its state is freed with no call):
-	   a port left open was held until a reset, its app slot with it (board 2026-12-02) */
-	ioctl(fd, LETS_IOC_TASK);
-
+	/* the script task's own (it opened it): the kernel closes it also when the script is killed
+	   (its state is freed with no call); a port left open was held until a reset (2026-12-02) */
 	if (port) {
 		s->port = (int8_t)fd;
 	} else {

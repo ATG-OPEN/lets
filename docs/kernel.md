@@ -166,6 +166,14 @@ vfs_register_app("/opt/name", execute);          // an application: /opt
   alike: close what you open. `O_RDONLY` can't write and `O_WRONLY` can't read, so a device you
   do both on is `O_RDWR`. A handle has its own read position, and its node's close handler runs
   at the last close of it. A task holds its streams open, so they outlive whoever made them.
+- A handle belongs to the task that opened it, as a process's files on Linux: when the task
+  ends or is killed, the kernel closes what it still owns. What is opened with no task running
+  (start-up, the rc before `tasks_start()`) belongs to nobody and stays open until `close()`.
+  A handle meant for another task is given to it explicitly, right after starting it:
+  `ioctl(fd, LETS_IOC_GIVE, task_pid(t))` (or the ID `lets_spawn()` returns); `-1` gives it to
+  nobody (open until `close()`, as the console `std` opens). Only the owner gives a handle.
+  Closing a handle that other tasks still hold as their streams gives up only your own
+  reference.
 - Board drivers live in the project's board folder and expose hardware only as
   nodes (a UART as `ttyS1`, an analog input as `ain1`, ...). Apps never call the
   MCU's peripheral drivers directly.

@@ -73,16 +73,6 @@
 #define VFS_POLL 1 /**< 1: poll() can wake a task when a handle gets ready (vfs.c, task.c). */
 #endif
 
-#ifndef VFS_FD_TASK
-/**
- * 1: what a task opened is closed when it ends or is killed, as a process's files on Linux
- * (vfs.c). 0 (the default): a handle stays open until close(), whoever calls it - code that
- * opens a handle in one task and gives it to another (a command starting a link task on a tty)
- * keeps working; a killed task's handles leak.
- */
-#define VFS_FD_TASK 0
-#endif
-
 /** mount() flag of LETS: format a device that holds no file system (tfs; `mount -f`). */
 #define MS_FORMAT 0x40000000ul
 
@@ -285,18 +275,32 @@ int poll(struct pollfd *fds, nfds_t n, int timeout);
 /** ioctl() request of LETS: give up a file opened for writing; the file keeps what it had. */
 #define LETS_IOC_ABORT 0x4C01u
 
-/**
- * ioctl() request of LETS: the handle is closed when the running task ends - also when it is
- * killed, which gives it no call to close it (a script's port: ArgScript). Without VFS_FD_TASK
- * a handle belongs to nobody; with it, this is already so for what a task opens.
+/*
+ * Handles belong to tasks, as a process's files on Linux: what a task opens is closed when it ends
+ * or is killed (also by kill, which gives it no call to close anything). What is opened with no
+ * task running (start-up, the rc before the tasks run) belongs to nobody and stays open until
+ * close(). A task's streams (stdin, stdout) are held by every task that inherits them and let go
+ * when it ends; closing a handle others still hold only gives up the closer's own reference.
+ * A handle meant for another task (a command opening a port and starting the task that uses it)
+ * must be given to it, else it is closed with the task that opened it: LETS_IOC_GIVE.
  */
-#define LETS_IOC_TASK 0x4C02u
+
+/* 0x4C02 was LETS_IOC_TASK (the opener's ownership, now every handle's): not reused */
+
+/**
+ * ioctl() request of LETS: `ioctl(fd, LETS_IOC_GIVE, pid)` gives @p fd to the task @p pid
+ * (lets_spawn()'s or task_pid()'s ID, a running task): it is closed when that task ends or is
+ * killed, no longer with the giver. pid -1: nobody, open until close() (a handle meant to outlive
+ * every task, as the console of `std`). Only the owner gives a handle (or anyone, while it belongs
+ * to nobody). Give it right after starting the task, in the same call: no task runs in between.
+ */
+#define LETS_IOC_GIVE 0x4C03u
 
 /**
  * @brief Device control: @p request LETS_IOC_ABORT gives up @p fd without committing it (a
  * file opened with O_TRUNC keeps its old content; a node's close handler is not called);
- * LETS_IOC_TASK closes @p fd when the running task ends (or is killed).
- * @return 0, or -1 (another request, no such handle, or no task running).
+ * LETS_IOC_GIVE (an int pid follows) gives @p fd to another task, or to nobody (-1).
+ * @return 0, or -1 (another request, no such handle, not the owner, or no such task).
  */
 int ioctl(int fd, unsigned long request, ...);
 
