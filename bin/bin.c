@@ -22,6 +22,7 @@
 #include <string.h>
 
 #define BIN_BUFFER_SIZE 64u  /* bytes moved at a time by cat and cp */
+#define BIN_STREAM_SIZE 256u /* cat of a device or port: one read, one message (a DRN packet is at most 227 B, drn.h) */
 
 /* -------------------------------------------------------------------------- */
 
@@ -462,13 +463,20 @@ static int bin_cat(void *args, int argc, char *argv[])
 		return -1;
 	}
 
-	/* a file (not a device, not stdin) as pieces that are never lost */
-	if (!in && !hex && bin_has_end(fd)) {
+	/* a file (not a device, not stdin) with bytes, as pieces that are never lost. A file that says
+	   it has none is read until a read gives nothing, as cat on Linux does: a DRN port (router-fs
+	   says S_IFREG, size 0, on Linux too) holds messages there */
+	if (!in && !hex && bin_has_end(fd) && lseek(fd, 0, SEEK_END) > 0) {
 		close(fd);
 		return bin_cat_file(argv[argc - 1]);
 	}
+	if (!in) {
+		lseek(fd, 0, SEEK_SET);
+	}
 
-	char *buffer = malloc(BIN_BUFFER_SIZE);
+	/* one read is one message on a port: the buffer holds the largest (a read too short for it
+	   is refused, EMSGSIZE, and the message stays) */
+	char *buffer = malloc(BIN_STREAM_SIZE);
 
 	if (buffer == NULL) {
 		if (!in) {
@@ -485,7 +493,7 @@ static int bin_cat(void *args, int argc, char *argv[])
 	int n;
 
 	do {
-		n = read(fd, buffer, BIN_BUFFER_SIZE);
+		n = read(fd, buffer, BIN_STREAM_SIZE);
 
 		for (int i = 0; hex && i < n; i++) {
 			printf("%02X ", (unsigned char)buffer[i]);
