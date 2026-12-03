@@ -190,7 +190,8 @@ static void hdr_fuzz(void)
 	factory(&A);
 	boot();
 	int crashes = 0;
-	for (int k = 0; k < 2000; k++) {
+	int iters = getenv("FUZZ_N") ? atoi(getenv("FUZZ_N")) : 2000;
+	for (int k = 0; k < iters; k++) {
 		memcpy(buf_x, buf_b, len_b);
 		rnd = 1000 + k;
 		int nb = 1 + (int)(rand24() % 4);
@@ -199,6 +200,7 @@ static void hdr_fuzz(void)
 			if (pos >= 32 && pos < 64) pos = 128 + (pos & 63); /* hit segment table more */
 			buf_x[pos] = (uint8_t)rand24();
 		}
+		long ops0 = ops; /* a header refused does no flash op: the info page then is the last iteration's */
 		int fd = open("/dev/fw", O_WRONLY, 0);
 		uint32_t at = 0;
 		while (at < len_b) {
@@ -210,7 +212,7 @@ static void hdr_fuzz(void)
 		/* an image accepted must be B exactly */
 		uint8_t h[4];
 		for (int i = 0; i < 4; i++) h[i] = (uint8_t)(part[1 - act][INFO / 2u + i / 3u] >> (8u * (i % 3u)));
-		if (lle32(h) == FWUP_MAGIC && memcmp(buf_x, buf_b, len_b) != 0) crashes++;
+		if (ops != ops0 && lle32(h) == FWUP_MAGIC && memcmp(buf_x, buf_b, len_b) != 0) crashes++;
 	}
 	ACHECK(crashes == 0, "fuzzed header accepted as an image");
 	ACHECK(active_writes == 0 && ecc_twice == 0, "fuzz: no active write / ECC");
