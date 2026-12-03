@@ -294,6 +294,7 @@ static int ftd_one(ftd_t *s)
 		n = read(s->fd, s->req, sizeof(s->req)); /* 0: nothing (LETS router-fs) */
 		if (n > 0) {
 			/* the sender (.N: path text); a path too long to keep is not answered */
+			lseek(s->dot, 0, SEEK_SET); /* .N is read at 0 (router-fs: else its end; a node without seek: no matter) */
 			int k = read(s->dot, s->peer, sizeof(s->peer) - 1u);
 
 			if (k < 0) {
