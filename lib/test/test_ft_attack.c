@@ -678,6 +678,25 @@ static void t_login(void)
 	/* a LOGIN on no or an old nonce is not a guess: not paced */
 	memset(mac, 0, 32);
 	CHECK(login_mac(mac) == FT_REFUSED && challenge() == 0);
+	/* the price of pacing all peers together: a guesser who sends one wrong LOGIN as soon as each
+	   delay ends keeps every other peer out (spec: any peer can already end a login) */
+	{
+		int got = 0;
+
+		fresh();
+		for (int i = 0; i < 100; i++) {
+			who = "6.6.6";
+			(void)login("guess");
+			now += 700;
+			who = "1.2.3";
+			got += login(pw) == FT_OK;
+			now += FT_LOGIN_DELAY_MS - 700;
+		}
+		printf("  INFO: a guesser with one wrong LOGIN per %u ms: the owner logged in %d of 100 "
+		       "times\n", FT_LOGIN_DELAY_MS, got);
+		now += FT_LOGIN_DELAY_MS;
+		CHECK(login(pw) == FT_OK); /* the guesser gone: in again */
+	}
 	printf("  INFO: brute pacing: of 1000 wrong LOGINs in one millisecond 1 was checked, the "
 	       "rest got no nonce (one guess per %u ms)\n", FT_LOGIN_DELAY_MS);
 }

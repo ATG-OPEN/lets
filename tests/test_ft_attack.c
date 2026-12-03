@@ -538,6 +538,17 @@ static void attacks(const char *node)
 	CHECK(s == 0x200 + FT_BAD_PATH);
 	CHECK(left == 0);
 
+	/* the edge: 15 characters are kept, 16 are refused at OPEN */
+	s = put_ft("/user/abcdefghijklmno", big, 10);
+	printf("  INFO %s: 15-character name: status 0x%x (0 wanted)\n", drn ? "drn" : "tty", s);
+	CHECK(s == FT_OK && file_is("/user/abcdefghijklmno", big, 10));
+	s = put_ft("/user/abcdefghijklmnop", big, 10);
+	printf("  INFO %s: 16-character name: status 0x%x (0x204 wanted)\n", drn ? "drn" : "tty", s);
+	CHECK(s == 0x200 + FT_BAD_PATH);
+	begin(FT_DELETE);
+	str8("/user/abcdefghijklmno");
+	CHECK(rq5() == FT_OK);
+
 	/* the power goes at every block write of a put to /boot/rc: after the restart /boot/rc is the
 	   old file or the new one, never a mix, and the put then finishes (resume) */
 	CHECK(login5("pw123") == FT_OK);
