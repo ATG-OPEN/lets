@@ -41,10 +41,31 @@
 typedef int (*lets_step_t)(void *ctx);
 
 /**
- * @brief Runs @p step(@p ctx) as the task @p name (`top`, `kill NAME`). @return The task's ID (>= 0,
- * for LETS_IOC_GIVE), -1 when no task slot is free.
+ * A program's end function: called once when its task ends (the step returned -1) or is killed,
+ * as that task, before the kernel frees the task's memory (ctx with it) and closes its files.
+ * It clears the program's static state (so the program can be started again), frees what the task
+ * does not own and undoes what it made outside itself. It must not free @p ctx.
+ */
+typedef void (*lets_end_t)(void *ctx);
+
+/**
+ * @brief Runs @p step(@p ctx) as the task @p name (`top`, `kill NAME`). @p ctx, a malloc() block
+ * (or NULL, or static), is the task's from now on: freed by the kernel when the task ends or is
+ * killed (the step must not free it). @return The task's ID (>= 0, for LETS_IOC_GIVE and
+ * lets_give()), -1 when no task slot is free (ctx is still the caller's).
  */
 int lets_spawn(const char *name, lets_step_t step, void *ctx);
+
+/** @brief lets_spawn() with an end function @p end (NULL: none). @return As lets_spawn(). */
+int lets_spawn_end(const char *name, lets_step_t step, lets_end_t end, void *ctx);
+
+/**
+ * @brief The malloc() block @p block belongs to the task @p pid (a running task): freed when it
+ * ends or is killed. For more of a task's memory than its ctx (allocated by main() or by later
+ * commands). Memory a step allocates itself is not the task's unless given so (or freed by the
+ * end function). @return 0, or -1 (not a heap block, no such task).
+ */
+int lets_give(void *block, int pid);
 
 /**
  * Board code: a command for the program's `int FN(int argc, char *argv[])`, as vfs_register_app()

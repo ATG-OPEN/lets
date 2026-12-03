@@ -420,27 +420,33 @@ typedef struct {
 
 typedef struct {
 	void *step;
+	void *end;
 	void *ctx;
 } spawn_head_t;
 
-/* `kill ft` and start it again. Its port and node were given to its task (LETS_IOC_GIVE): the
-   kill closed them. A killed LETS program keeps its heap (lets_spawn() leaves it to the task that
-   started it): this test gives that back by hand so that hundreds of restarts fit; kill_leak()
-   measures what a board loses. */
+static size_t heap_free_before_ft; /* the heap free before the first ft: the same after each kill */
+static int restarts;
+
+/* `kill ft` and start it again (hundreds of times). Its port and node were given to its task
+   (LETS_IOC_GIVE), its state and link block too (lets_spawn(), lets_give()): the kill closes and
+   frees them all, the heap is back where it was before the first ft (board 2026-12-03: 646 B lost
+   a restart before). */
 static void restart(const char *cmd)
 {
 	if (ft_slot >= 0 && task_table[ft_slot].state != TASK_UNUSED) {
 		spawn_head_t *sp = task_table[ft_slot].arg;
 		ftd_head_t *s = sp->ctx;
+		int fd = s->fd, dot = s->dot;
 
 		(void)task_stop_byname("ft");
-		CHECK(close(s->fd) == -1); /* closed with the task */
-		if (s->dot >= 0) {
-			CHECK(close(s->dot) == -1);
+		CHECK(close(fd) == -1); /* closed with the task */
+		if (dot >= 0) {
+			CHECK(close(dot) == -1);
 		}
-		free(s->link);
-		free(s);
-		free(sp);
+		CHECK(alloc_free_size() == heap_free_before_ft);
+		restarts++;
+	} else {
+		heap_free_before_ft = alloc_free_size();
 	}
 	ft_start(cmd);
 }
@@ -452,8 +458,9 @@ static void kill_leak(void)
 	(void)task_stop_byname("ft");
 	size_t after = alloc_free_size();
 
-	printf("  INFO: `kill ft` gives back %ld bytes of heap (its handles closed with it)\n",
-	       (long)after - (long)before);
+	printf("  INFO: `kill ft` gives back %ld bytes of heap (its handles closed with it); %d restarts, "
+	       "the heap the same after each\n", (long)after - (long)before, restarts);
+	CHECK(after == heap_free_before_ft);
 	ft_slot = -1;
 }
 

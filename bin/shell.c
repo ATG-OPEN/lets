@@ -57,6 +57,7 @@
 
 #include "shell.h"
 
+#include <errno.h>
 #include <unistd.h>
 #include <string.h>
 #include <stdio.h>
@@ -131,6 +132,7 @@ typedef struct {
 #ifndef SHELL_NO_PASSWORD
 	uint8_t granted; /* the input handle + 1 the password was given on, 0: none */
 #endif
+	bool hangup; /* its input said EIO: the other end is gone (netsh ended), the shell ends */
 } shell_t;
 
 static shell_t shell_console;		   /* the one shell_initialize() starts */
@@ -138,6 +140,19 @@ static shell_t *shell = &shell_console;	   /* the one running */
 static bool shell_console_idle;		   /* it is there, and no console yet */
 static shell_t *shell_typed;		   /* the shell whose typed line runs now, else NULL */
 static int8_t shell_typed_in;		   /* its own input (a handle, -1 the console) */
+
+/* read(0): -1 with EIO is a hang-up, as a terminal's on Linux (the program behind a node such as
+   netsh's /dev/sh250 ended): the shell ends (not the console's) */
+static int shell_read(void *buffer, unsigned int length)
+{
+	int size = read(0, buffer, length);
+
+	if (size < 0 && errno == EIO) {
+		shell->hangup = true;
+	}
+
+	return size;
+}
 
 /*
  * What is collected goes out. A stream that takes part or nothing now (a full way: netsh's write
@@ -302,7 +317,7 @@ static void shell_link_keys(void)
 	char spare[16];
 	bool full = shell->length >= SHELL_BUFFER_SIZE;
 	char *b = full ? spare : shell->buffer + shell->length;
-	int size = read(0, b, full ? sizeof(spare) : SHELL_BUFFER_SIZE - shell->length);
+	int size = shell_read(b, full ? sizeof(spare) : SHELL_BUFFER_SIZE - shell->length);
 	bool stop = false, ctrl_c = false, line = false;
 	int k = 0;
 
@@ -1069,7 +1084,7 @@ static inline __attribute__((always_inline)) int shell_poll(void *args)
 #ifndef SHELL_NO_TERMINAL
 		if (isatty(0)) {
 			char keys[8];
-			int size = read(0, keys, sizeof(keys));
+			int size = shell_read(keys, sizeof(keys));
 
 			for (int i = 0; i < size; i++) {
 				if (keys[i] == 0x03 || shell_quit_key(keys[i])) {
@@ -1118,7 +1133,7 @@ static inline __attribute__((always_inline)) int shell_poll(void *args)
 		}
 
 		int in = vfs_stream(0);
-		int size = read(0, keys, sizeof(keys));
+		int size = shell_read(keys, sizeof(keys));
 
 		shell_locked();
 
@@ -1151,7 +1166,7 @@ static inline __attribute__((always_inline)) int shell_poll(void *args)
 
 	shell->prompted = false;
 
-	int size = read(0, shell->buffer + shell->length, SHELL_BUFFER_SIZE - shell->length);
+	int size = shell_read(shell->buffer + shell->length, SHELL_BUFFER_SIZE - shell->length);
 
 	if (size > 0) {
 		shell->length += shell_link_cut(shell->buffer + shell->length, (unsigned int)size);
@@ -1175,6 +1190,15 @@ static inline __attribute__((always_inline)) int shell_poll(void *args)
 int shell_loop(void *args, uint64_t system_time)
 {
 	int ms = shell_poll(args);
+
+	if (shell->hangup) {
+		shell->hangup = false;
+#ifndef VFS_NO_REDIRECT
+		/* the console's memory (a `shell` on a board with no console took it): free again */
+		shell_console_idle = shell_console_idle || (shell == &shell_console);
+#endif
+		return -1; /* hung up: the task ends, its memory and streams go */
+	}
 
 #ifndef SHELL_NO_PASSWORD
 	if (shell_refused) {

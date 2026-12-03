@@ -128,7 +128,16 @@ and two stores per task call. The hardware is the port's: `port_wdt_start(ms)`,
   (8 in a host build).
 - New blocks have no owner. `task_create` gives `args` to the new task, and
   `kill` or a negative return frees every block that task owns. `task_alloc()` is `malloc` for
-  more memory the task owns; plain `malloc` is for what outlives it.
+  more memory the task owns; plain `malloc` is for what outlives it. A program's
+  `lets_spawn()` gives its ctx to its task the same way, `lets_give(block, pid)` another block
+  (one main() or a later command allocated for it).
+- A program started with `lets_spawn_end(name, step, end, ctx)` gets `end(ctx)` once when its
+  task ends or is killed, run as that task before its memory is freed and its files closed (as
+  atexit): it clears the program's static state so it can be started again, frees what the task
+  does not own, and must not free ctx. A node close handler can ask `task_killed()` (/sys drops a
+  half-written line of a killed writer).
+- A shell whose input read fails with `EIO` (a hang-up: netsh's /dev/sh250 after netsh ended)
+  ends, as a shell on a terminal that hangs up on Linux.
 - Allocate a task's state in its `*_execute` function and hand it over with
   `task_create`. Free it yourself if `task_create` fails.
 - All tasks share one stack: on a PIC24 what the data leaves of 8 KB (720 B on a full board),

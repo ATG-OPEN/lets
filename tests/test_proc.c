@@ -12,6 +12,7 @@
 #include "../vfs/vfs.h"
 #include "../lib/posix.h"
 #include "../bin/date.h"
+#include "../vfs/sys.h"
 
 #include <signal.h>
 #include <errno.h>
@@ -151,6 +152,24 @@ static int session(void *arg, uint64_t now)
 {
 	session_ran = (system("std sink2") == 0);
 	return 1000;
+}
+
+/* /sys: a writer killed before its line's end (the line must not run), and one that closes */
+static const char *sys_text;
+static int sys_writer(void *arg, uint64_t now)
+{
+	static int fd = -1;
+
+	if (arg != NULL) {
+		int f = open("sys", O_WRONLY, 0);
+
+		write(f, (void *)sys_text, (unsigned int)strlen(sys_text));
+		close(f); /* a close(): the line runs as it is */
+		return -1;
+	}
+	fd = open("sys", O_WRONLY, 0);
+	write(fd, (void *)sys_text, (unsigned int)strlen(sys_text));
+	return 1000; /* left open: killed below */
 }
 
 static int resets;
@@ -339,6 +358,38 @@ static int checks(void *arg, uint64_t now)
 		int console = vfs_console();
 		CHECK(console >= 0 && kill(slot_of("session"), SIGTERM) == 0);
 		CHECK(vfs_console() == console && vfs_fd_node(console) != NULL);
+
+		/* /sys: a half line of a killed writer is dropped; a close() runs it */
+		CHECK(sys_initialize() == 0 && task_create("keepme", worker, NULL) != NULL);
+		sys_text = "kill keepme";
+		CHECK(task_create("sysw", sys_writer, NULL) != NULL);
+		step = -13;
+		return 1;
+	}
+
+	if (step == -13) {
+		static int calls;
+
+		if (++calls == 2) {
+			CHECK(slot_of("sysw") >= 0 && kill(slot_of("sysw"), SIGTERM) == 0);
+			return 1;
+		}
+		if (calls < 6) {
+			return 1;
+		}
+		CHECK(slot_of("keepme") >= 0 && slot_of("sys") < 0); /* the half line did not run */
+		CHECK(task_create("sysw", sys_writer, "close") != NULL);
+		step = -14;
+		return 1;
+	}
+
+	if (step == -14) {
+		static int calls;
+
+		if (++calls < 6) {
+			return 1;
+		}
+		CHECK(slot_of("keepme") < 0); /* closed: the line ran */
 
 		/* poll(): ready now, or a task woken when the node gets ready */
 		CHECK(vfs_node_create("gate", false, NULL, &gate_node) >= 0);

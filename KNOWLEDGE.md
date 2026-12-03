@@ -98,6 +98,8 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
   returns its sleep: `if (poll(&p, 1, 1000) == 0) return 1000;`. Nodes tell with
   `vfs_handler_t.poll_handler` (PIC24/EFR32/nRF52/host ttys have one; none = always ready).
   /proc/mounts + `statvfs()` (df).
+- **Memory follows the task** (2026-12-03): `lets_spawn()` gives ctx to the task, `lets_give()`
+  more blocks, `lets_spawn_end()`'s end function clears a program's state at its end or kill.
 - **Handles belong to tasks** (owner 2026-12-03, "way A"; always, no switch): what a task opens is
   closed when it ends or is killed, as a process's files on Linux (`vfs_fd_t.task`, `vfs_task_end()`
   from `task_release()`). Opened with no task running (start-up, rc before `tasks_start()`):
@@ -262,15 +264,10 @@ to the project.
 
 ## Known issues and TODO
 
-- Handles at kill (2026-12-03): the kernel closes them, but a killed program is not told: its heap
-  (`lets_spawn()`'s ctx) stays and programs that keep a static "running" state (netsh, io, events,
-  time-sync, vpl in drn-programs) refuse a second start, and netsh's /dev/sh250 then writes to
-  closed handle numbers. OWNER QUESTION: how a program learns its task ended (a kernel end hook,
-  or the program checks `kill(pid, 0)`). router-fs's rfs-lets `reclaim()` (an EBUSY port whose
-  opener task is gone) is now only needed for that case and keys on the opener, not the task a
-  handle was given to (left as is: router-fs is about to freeze).
-- A close handler can now run at a kill (in the killer's context): `/dev/fw` says "no image", a
-  half-written `/sys` line runs.
+- A close handler runs at a kill as the killed task (`task_killed()` true): `/dev/fw` says "no
+  image"; /sys drops a line without its end.
+- netsh's /dev/sh250 stays registered after netsh ends (no node removal in LETS; names are
+  unique): the next netsh uses it again, the old session hangs up (EIO).
 The POSIX line (branch `posix-line`, 2026-11-19), still open:
 - Left above the line on purpose: the task calls (`task_create`, `task_alloc`, `task_stopping`,
   `shell_wait`: LETS's process API, used by lines, reboot, argscript), the node `date`
@@ -326,6 +323,16 @@ Other:
   version, 6.3 KB, did not fit either): owner decision open.
 
 ## History
+
+- 2026-12-03 (second part, board: `kill ft` + restart lost 646 B of heap each time): memory follows
+  the task too. `lets_spawn()` gives ctx to the task (freed at its end or kill; the step must not
+  free it), `lets_give(block, pid)` more blocks; `lets_spawn_end()` with an end function the kernel
+  calls once at the task's end or kill (task_end_hook, set by lib/app.c), as that task, before its
+  memory and files go. task_release(): end function, files (vfs_task_end), then the slot, heap,
+  streams; `task_killed()` for close handlers (/sys drops a half line at a kill). The shell ends on
+  a read EIO (hang-up); `vfs_fd_now()` in lets/node.h (netsh tells its session's handles). ft gives
+  its link block. Tests: test_ft_attack (63 restarts, heap the same), test_netsh (20 kill+restarts
+  with an end function and lets_give, a hang-up ends the session), test_proc (/sys at a kill).
 
 - 2026-12-03 (universal-20261202, owner decision "way A"): every handle belongs to the task that
   opened it and is closed when that task ends or is killed (`VFS_FD_TASK` removed, always on);

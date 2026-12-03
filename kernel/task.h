@@ -217,6 +217,15 @@ task_t *task_create(const char *name, int (*entry)(void *arg, uint64_t system_ti
  */
 int task_pid(const task_t *t);
 
+/**
+ * @brief true while a killed task's files are closed (a node's close handler: a kill, not a
+ * close() nor a normal end; /sys drops a half-written line).
+ */
+bool task_killed(void);
+
+/** lib/app.c's: called with a task's slot when it ends or is killed (lets_spawn_end()), or NULL. */
+extern void (*task_end_hook)(int slot);
+
 /** @brief Returns how long the last full loop over all tasks took, in ms. */
 float task_get_loop_time(void);
 

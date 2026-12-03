@@ -22,6 +22,7 @@
 
 #include <sys/ioctl.h>
 
+#include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -56,9 +57,15 @@ static char in_b[1024], out_b[32768], way[WAY_ROOM];
 static unsigned in_n, out_n, way_n;
 static int peer_next, way_open = 1;
 
+static int sh_hup; /* netsh ended: its node says EIO (a hang-up) */
+
 static int sh_read(void *args, void *buf, unsigned int n)
 {
 	(void)args;
+	if (sh_hup) {
+		errno = EIO;
+		return -1;
+	}
 	if (in_n == 0)
 		return 0;
 	if (peer_next) {
@@ -195,7 +202,14 @@ static int fds_used(void)
 
 /* ---- a C program as tty-link, netsh, io: main() opens its DRN port and gives it to its task ---- */
 
-static int cprog_port = -1, cprog_dot = -1;
+static int cprog_port = -1, cprog_dot = -1, cprog_ends;
+
+/* its state (as io's `running`): set while it runs, cleared by its end function */
+typedef struct {
+	char *more; /* a block main() allocated for the task too (lets_give()) */
+	char buf[100];
+} cprog_t;
+static cprog_t *cprog;
 
 static int cprog_step(void *ctx)
 {
@@ -203,10 +217,22 @@ static int cprog_step(void *ctx)
 	return 50;
 }
 
+/* once, when its task ends or is killed: a second start works then */
+static void cprog_end(void *ctx)
+{
+	if (cprog == ctx)
+		cprog = NULL;
+	cprog_ends++;
+}
+
 /* cprog [-n]: -n does not give the port (it stays the typing session's) */
 static int cprog_main(void *args, int argc, char *argv[])
 {
 	(void)args;
+	if (cprog != NULL) {
+		printf("cprog: running\n");
+		return -1;
+	}
 	cprog_dot = open("/drn/.196", O_RDWR, 0);
 	cprog_port = open("/drn/196", O_RDWR, 0);
 	if (cprog_port < 0 || cprog_dot < 0) {
@@ -215,12 +241,19 @@ static int cprog_main(void *args, int argc, char *argv[])
 		close(cprog_dot);
 		return -1;
 	}
-	int pid = lets_spawn("cprog", cprog_step, NULL);
+	cprog_t *c = malloc(sizeof(*c));
+	char *more = malloc(64);
+	int pid = (c && more) ? lets_spawn_end("cprog", cprog_step, cprog_end, c) : -1;
 	if (pid < 0) {
+		free(c);
+		free(more);
 		close(cprog_port);
 		close(cprog_dot);
 		return -1;
 	}
+	c->more = more;
+	CHECK(lets_give(more, pid) == 0 && lets_give(more, 99) == -1);
+	cprog = c;
 	if (argc == 1) {
 		ioctl(cprog_port, LETS_IOC_GIVE, pid);
 		ioctl(cprog_dot, LETS_IOC_GIVE, pid);
@@ -576,6 +609,34 @@ static int checks_task(void *arg, uint64_t now)
 		CHECK(kill(session_slot(), 9) == 0 && port_holders == 0 && running("cprog"));
 		CHECK(system("kill cprog") == 0 && !running("cprog"));
 		CHECK(fds_used() == (int)t0 - 2); /* the killed session's two sh streams */
+		/* 11: kill and start again (owner 2026-12-03): the state, the memory and the port follow
+		   the task; its end function once each time; the heap the same after every kill */
+		t0 = (uint64_t)alloc_free_size();
+		{
+			int ends0 = cprog_ends;
+
+			for (int i = 0; i < 20; i++) {
+				CHECK(system("cprog") == 0 && running("cprog") && cprog != NULL);
+				CHECK(system("cprog") != 0); /* running: refused */
+				CHECK(alloc_free_size() < (size_t)t0);
+				CHECK(system("kill cprog") == 0 && !running("cprog") && cprog == NULL);
+				CHECK(port_holders == 0 && alloc_free_size() == (size_t)t0);
+			}
+			CHECK(cprog_ends == ends0 + 20);
+			fprintf(stderr, "  INFO: cprog killed and started 20 times: heap free %u B after each kill\n",
+				(unsigned)t0);
+		}
+		/* 12: a hang-up: the program behind the session's node ended (netsh killed): its reads say
+		   EIO, the session ends, its streams and memory go */
+		heap0 = alloc_free_size();
+		t0 = (uint64_t)fds_used();
+		CHECK(system("shell < /dev/sh > /dev/sh") == 0 && session_slot() >= 0);
+		CHECK(fds_used() == (int)t0 + 2);
+		sh_hup = 1;
+		LATER(100);
+	case 53:
+		CHECK(session_slot() < 0 && fds_used() == (int)t0 && alloc_free_size() == heap0);
+		sh_hup = 0;
 		fprintf(stderr, "netsh: %d checks, %d failed\n", checks, fails);
 		exit(fails ? 1 : 0);
 	}

@@ -53,6 +53,9 @@ static uint8_t task_reason; /* a task_reset_t */
 extern void vfs_streams_hold(int in, int out) __attribute__((weak));
 extern void vfs_streams_close(int in, int out) __attribute__((weak));
 extern void vfs_task_end(int slot) __attribute__((weak)); /* what it waited for, left open */
+/* lib/app.c sets it: a program's end function (lets_spawn_end()), once, when its task ends or is
+   killed (a pointer, not a weak symbol: Mach-O wants weak symbols defined) */
+void (*task_end_hook)(int slot) = NULL;
 #if VFS_POLL
 extern void vfs_poll_wake(void) __attribute__((weak)); /* wakes a task poll() armed */
 #endif
@@ -68,11 +71,30 @@ static void task_set_name(task_t *t, const char *name)
 	t->info.name[TASK_NAME_SIZE - 1] = '\0';
 }
 
-/* frees the slot and every heap block the task owns */
-static void task_release(int i)
+static bool task_ending_killed; /* task_release() of a killed task is under way */
+
+/* the task in slot @p i ended (@p killed: stopped by kill, also by itself while it ran). As that
+   task (its streams still there; no kill and no new task in its slot meanwhile): its program's end
+   function, then what it owns is closed; then the slot, its heap blocks and its streams go */
+static void task_release(int i, bool killed)
 {
 	task_streams_t s = task_table[i].streams;
+	int was = current;
 
+	task_table[i].state = TASK_STOPPING;
+	current = i;
+	task_ending_killed = killed;
+
+	if (task_end_hook != NULL) {
+		task_end_hook(i);
+	}
+
+	if (vfs_task_end != NULL) {
+		vfs_task_end(i);
+	}
+
+	task_ending_killed = false;
+	current = was;
 	task_table[i].state = TASK_UNUSED;
 
 	alloc_free_owner(i);
@@ -80,10 +102,11 @@ static void task_release(int i)
 	if (vfs_streams_close != NULL) {
 		vfs_streams_close(s.in, s.out);
 	}
+}
 
-	if (vfs_task_end != NULL) {
-		vfs_task_end(i);
-	}
+bool task_killed(void)
+{
+	return task_ending_killed;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -221,7 +244,7 @@ static inline __attribute__((always_inline)) int task_stop_slot(int i)
 	if (i == current) {
 		t->state = TASK_STOPPING;
 	} else {
-		task_release(i);
+		task_release(i, true);
 	}
 
 	return 0;
@@ -620,7 +643,7 @@ void tasks_start(void)
 
 			/* negative result: the task is done; it may have stopped itself */
 			if (r < 0 || t->state == TASK_STOPPING) {
-				task_release(current);
+				task_release(current, t->state == TASK_STOPPING);
 
 				continue;
 			}

@@ -46,6 +46,12 @@ int vfs_node_create(const char *path, bool hidden, void *args, const vfs_handler
  */
 void vfs_peer_new(void);
 
+/**
+ * @brief For a node's handlers (open, read, write, close): the handle being served, to tell the
+ * opens of one node apart (netsh: its own session's handles from older ones).
+ */
+int vfs_fd_now(void);
+
 /** @brief Registers a command (`/opt/NAME`, or a plain name in /bin). @return 0 or -1. */
 int vfs_register_app(const char *path, int (*execute_handler)(void *args, int argc, char *argv[]));
 

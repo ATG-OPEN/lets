@@ -437,11 +437,13 @@ int ft_main(int argc, char *argv[])
 		return -1;
 	}
 
-	/* the port (or tty) is the task's: `kill ft` closes it and a new ft gets it */
+	/* the port (or tty) and the memory are the task's (s by lets_spawn()): `kill ft` closes and
+	   frees them, a new ft gets the port */
 	ioctl(s->fd, LETS_IOC_GIVE, pid);
 	if (s->dot >= 0) {
 		ioctl(s->dot, LETS_IOC_GIVE, pid);
 	}
+	lets_give(s->link, pid);
 
 	return 0;
 }

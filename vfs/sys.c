@@ -108,6 +108,11 @@ static int sys_close(void *args)
 	sys_line_length = 0;
 	sys_line[n] = '\0';
 
+	/* its writer killed before the line's end: a half line, dropped (a close() runs it as is) */
+	if (task_killed() && strcspn(sys_line, "\r\n") == n) {
+		return 0;
+	}
+
 	/* one line */
 	sys_line[strcspn(sys_line, "\r\n")] = '\0';
 
