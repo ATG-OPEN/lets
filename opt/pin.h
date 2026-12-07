@@ -102,7 +102,9 @@ int pin_node_execute(void *args, int argc, char *argv[]);
 
 /* ------------------------- points made at run time ------------------------- */
 
-#define PIN_PORTS    7	 /**< Ports A..G. */
+#ifndef PIN_PORTS
+#define PIN_PORTS    7	 /**< Ports A..G (a board with more ports, e.g. A..J of a GB412: -DPIN_PORTS=10). */
+#endif
 #define PIN_NAME_MAX 11u /**< A point's name, without the 0. */
 #define PIN_NONE     0xFFu
 
@@ -120,7 +122,7 @@ enum { PIN_MODE_IN = 1, PIN_MODE_OUT, PIN_MODE_ADC, PIN_MODE_RMS, PIN_MODE_PWM, 
 
 /** What a board lets its scripts use (a board file, e.g. the module's caps.c). */
 typedef struct {
-	uint16_t usable[PIN_PORTS];		  /**< Pins a script may take, a bit per pin (A..G). */
+	uint16_t usable[PIN_PORTS];		  /**< Pins a script may take, a bit per pin (A..). */
 	uint16_t analog[PIN_PORTS];		  /**< Of those, with an ADC input. */
 	uint8_t (*an)(uint8_t port, uint8_t bit); /**< ADC channel of an analog pin. */
 	uint8_t (*rp)(uint8_t port, uint8_t bit); /**< PPS RPn of a pin, PIN_NONE: none. */
