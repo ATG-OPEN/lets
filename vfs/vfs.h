@@ -109,8 +109,7 @@ typedef struct {
 	const char *text;
 } vfs_help_t;
 
-extern const vfs_help_t vfs_help[];            /**< The short helps (empty without a table). */
-extern const unsigned int vfs_help_count;      /**< How many. */
+const vfs_help_t *vfs_help_table(unsigned int *count); /**< The short helps and how many (0 without a table). */
 int vfs_help_short(const char *name);           /**< Prints NAME's short help: 1, or 0 none. */
 
 /** @brief Returns the node table (vfs_nodes_max entries). */

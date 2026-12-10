@@ -668,6 +668,24 @@ static void test_tree(void)
 	CHECK(system("echo line2 >> /mnt/ee/boot.as") == 0);
 	CHECK(read_all("/mnt/ee/boot.as", buf, sizeof(buf)) == 12);
 	CHECK(strcmp(buf, "line1\nline2\n") == 0);
+	/* help without a table in flash (bin/help.c, VFS_HELP_FILE): the cards' file, each after "\fNAME" */
+	{
+		static const char cards[] = "\fls\nls - LS\nusage: ls\n\nmore of ls\n"
+					    "\fprobe\nprobe - PROBE\nusage: probe\n\nmore\n";
+		int hf = open("/mnt/ee/help.txt", O_WRONLY | O_CREAT | O_TRUNC, 0);
+
+		CHECK(strcmp(capture("help"), "help: no /mnt/ee/help.txt on this board (dcp it: make help-file)\n"
+					      "help NAME: NAME's whole card; NAME -h: its usage. A name in /dev (a "
+					      "pin, a val) is a command too: help pin-node, help val-node\n") == 0);
+		CHECK(hf >= 0 && write(hf, (void *)cards, sizeof(cards) - 1) == (int)sizeof(cards) - 1 &&
+		      close(hf) == 0);
+		CHECK(strncmp(capture("help"), "ls - LS\nprobe - PROBE\nhelp NAME", 31) == 0);
+		CHECK(strcmp(capture("help /bin/ls"), "ls - LS\nusage: ls\n\nmore of ls\n") == 0);
+		CHECK(strcmp(capture("ls -h"), "ls - LS\nusage: ls\n") == 0);
+		CHECK(strcmp(capture("probe -h"), "probe - PROBE\nusage: probe\n") == 0);
+		CHECK(system("help none") == -1);
+		CHECK(system("rm /mnt/ee/help.txt") == 0);
+	}
 	CHECK(system("echo replaced > /mnt/ee/boot.as") == 0);
 	CHECK(read_all("/mnt/ee/boot.as", buf, sizeof(buf)) == 9);
 

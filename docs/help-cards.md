@@ -7,7 +7,9 @@ well as to a person.
 
 - The **short part** (from the top to the first empty line) is compiled into the firmware:
   `NAME -h` prints it, `help` lists the first line of every command. At most 6 lines and 320
-  bytes (`tools/helpgen.py` refuses more): flash is small (the DiRo6 has ~28 KB left).
+  bytes (`tools/helpgen.py` refuses more). The table costs ~15 KB of flash (45 commands): the
+  GA606 boards have it; the DiRo6 does not (`HELP_TABLE = 0`, its flash would be 98 % full):
+  there `help` and `NAME -h` read the cards' file below.
 - The **whole cards** are one file: `help NAME` prints NAME's card from `/user/help.txt` when the
   board has it, else the short part. The file holds every card, each after a line `\fNAME` (form
   feed, name): `make help-file` of the board (`tools/helpgen.py --cards`) writes

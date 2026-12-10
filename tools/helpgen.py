@@ -70,10 +70,11 @@ def main():
         print("help: %d cards, %d bytes in %s" % (len(paths), len(text), os.path.basename(args[0])))
         return
     out = ["/* made by lets/tools/helpgen.py from the help cards: do not edit */",
-           '#include "vfs/vfs.h"', "", "const vfs_help_t vfs_help[] = {"]
+           '#include "vfs/vfs.h"', "", "static const vfs_help_t vfs_help[] = {"]
     for name in sorted(cards):
         out.append('\t{"%s",\n\t %s},' % (name, c_string(cards[name])))
-    out += ["};", "const unsigned int vfs_help_count = %d;" % len(cards), ""]
+    out += ["};", "", "const vfs_help_t *vfs_help_table(unsigned int *count)", "{",
+            "\t*count = %d;" % len(cards), "\treturn vfs_help;", "}", ""]
     with open(args[0], "w") as f:
         f.write("\n".join(out))
     size = sum(len(n) + 1 + len(t) + 1 for n, t in cards.items())

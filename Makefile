@@ -37,7 +37,7 @@ build/lets-vfs-demo: examples/host/vfs_main.c $(VFS) build/host_tty.o | build
 
 # flash24 is the PIC24FJ's own flash: on a PC only the test, which emulates it
 build/test_vfs: tests/test_vfs.c $(VFS) vfs/dev/flash24.c | build
-	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) tests/test_vfs.c $(VFS) vfs/dev/flash24.c -o $@
+	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DVFS_HELP_FILE='"/mnt/ee/help.txt"' tests/test_vfs.c $(VFS) vfs/dev/flash24.c -o $@
 
 build/test_kernel: tests/test_kernel.c $(KERNEL) | build
 	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) tests/test_kernel.c $(KERNEL) -o $@
