@@ -1,0 +1,83 @@
+as - run an ArgScript file as a task (the language: help argscript)
+usage: as FILE [ARG...] [&]
+  FILE  the script (a file under 64 KB)   ARG  $1..$9, at most 9   &  run in the background
+result: 0 started; -1 usage, open failed, not a file, bad argument, out of memory
+
+DESCRIPTION
+    Starts the ArgScript file FILE as a new task named after the file's last path element
+    (`as /tmp/s1` makes the task `s1`; it is $0 in the script). ARG... become $1..$9 and $#.
+    The task is listed by `top` and stopped by `kill NAME`; it ends after its last line, at
+    `exit` or at an error of the script.
+    Typed in a shell (also netsh) `as` waits: the script's output comes on the session and the
+    prompt comes back after the script ends; Ctrl-C (or the session's end) stops it.
+    `as FILE &` (the shell's `&`) does not wait: the script runs in the background.
+    From an rc file or from another script nothing waits: the line starts the task and the next
+    line runs at once.
+    The file is not copied: only its path (made absolute with the working directory when the
+    script starts) and the arguments are kept, and each line is read from the file when it runs.
+    A script that runs while its file is edited keeps the line offsets it found: kill it and
+    start it again after an edit.
+    A script file in /home also runs by its plain name (`blink` = `as /home/blink`), and a
+    file path typed as a command (`/cfg/carrier`) runs the same way.
+    `as` itself changes nothing; what the script does (commands, node writes) is the script's.
+
+OPTIONS
+    FILE      the script: a file of a file system or a RAM file whose size lseek() gives,
+              smaller than 65535 bytes; a device node is refused (not a file)
+    ARG       one word each (shell quoting: "a b" is one word); $1..$9, missing ones empty;
+              more than 9 is refused (bad argument)
+    &         (the shell's, the last word) run in the background, the shell does not wait
+    (none), or FILE starting with '-'
+              prints the usage line (result 0 only for `as -help`, else -1)
+
+OUTPUT
+    `as` prints nothing when the script starts. The script's own output (echo, commands) goes
+    to the shell's stdout. When the script stops at an error of its own it prints one line:
+        NAME line N: MESSAGE
+    NAME the task name ($0), N the line number in FILE (from 1), MESSAGE one of the script
+    errors listed in `help argscript` (ERRORS).
+
+EXAMPLES
+    The file /tmp/s1 holds "echo one", "wait 300", "echo two":
+    $ as /tmp/s1
+    one
+    two
+
+    In the background the prompt comes back at once; "one" is printed now and "two" 300 ms
+    later, while the shell takes commands:
+    $ as /tmp/s1 &
+
+    The file args holds "echo $0 $# [$1] [$2] [$3]":
+    $ as args a b c
+    args 3 [a] [b] [c]
+
+    The file /tmp/bad holds "echo x", "end":
+    $ as /tmp/bad
+    x
+    bad line 2: end without block
+
+    $ as pot
+    not a file
+
+ERRORS
+    usage: as FILE [ARGS] [&]   the script in FILE, ARGS as $1..$9; typed in a shell it runs
+                       before the next prompt (Ctrl-C stops it), with & in the background
+                       (one line): no FILE, or FILE starts with '-'
+    open failed        FILE does not open (no such file); nothing started, result -1
+    not a file         FILE is a device or 64 KB or more; nothing started, result -1
+    bad argument       more than 9 ARGs; nothing started, result -1
+    out of memory      no heap or no task slot for the script; nothing started, result -1
+    -as: cannot read   the running script's file could not be opened for about 2 s (deleted,
+                       or no heap for a handle); the script stops
+    NAME line N: MSG   the script stopped at line N (see `help argscript`)
+
+NOTES
+    The result is 0 as soon as the task is started: the script's own success is not the
+    result of `as` (a script reports it with echo, a node write or `send`).
+    A command line inside a script that starts `as` gets 0 at once, while the new script runs.
+    Heap: about 100 bytes a script plus its path and arguments, 32 bytes a variable, 160 bytes
+    while it holds a message port or reads a node. Any number of scripts run at once.
+    Not on the PIC24FJ64GP202 floor build (ArgScript does not fit there).
+
+SEE ALSO
+    argscript, top, kill, ed, rc

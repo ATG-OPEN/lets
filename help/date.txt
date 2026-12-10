@@ -1,0 +1,53 @@
+date - print or set the system time (UTC)
+usage: date [+%s | +%s.%N]
+       date -s "YYYY-MM-DD hh:mm:ss"
+  +%s  seconds since 1970   +%s.%N  and microseconds   -s  set the clock
+result: prints the time; 0 ok, -1 usage (also for a time it cannot take)
+
+DESCRIPTION
+Prints the system time, or sets it with -s. The time is UTC only (no time zones). Nothing keeps
+it across a reset: until it is set it counts from 1970-01-01 00:00:00 at the reset and shows
+"(not set)"; it is set by date -s, by a write to the node date, or by a program (network time).
+-s changes the clock of every task at once (a step, not a slew).
+
+OPTIONS
+(none)        print "YYYY-MM-DD hh:mm:ss"
++%s           print the seconds since 1970-01-01 00:00:00 UTC
++%s.%N        the same and a '.' with 6 digits of microseconds (not 9 digits as on Linux)
+-s TIME       set the clock. TIME is one argument (quote it when it has a blank), one of:
+                "YYYY-MM-DD hh:mm:ss"   e.g. "2026-12-10 09:30:00"
+                YYYY-MM-DD              the time 00:00:00
+                @SECONDS                seconds since 1970, e.g. @1794744000
+              Years 1970..2105; the day must be one the month has (no 2026-02-30).
+
+OUTPUT
+"YYYY-MM-DD hh:mm:ss", then " (not set)" when the clock was never set since the reset.
++%s: one number. +%s.%N: "SECONDS.UUUUUU".
+
+EXAMPLES
+$ date -s "2026-12-10 09:30:00"
+$ date
+2026-12-10 09:30:00
+$ date -s 2026-12-10
+$ date
+2026-12-10 00:00:00
+$ date -s @1794744000
+$ date
+2026-11-15 12:00:00
+$ date +%s.%N
+1794747607.459250
+$ date -s "2026-02-30 00:00:00"
+usage: date [+%s | +%s.%N] [-s "YYYY-MM-DD hh:mm:ss"]
+
+ERRORS
+usage: date [+%s | +%s.%N] [-s "YYYY-MM-DD hh:mm:ss"]
+        an unknown argument, or a -s TIME it cannot read or out of range; the clock is unchanged
+
+NOTES
+- The node date (/dev/date) is the same clock as a file: reading it gives "YYYY-MM-DD hh:mm:ss"
+  and a newline (never "(not set)"); writing one of the TIME forms sets it, e.g.
+  `echo 2030-01-02 03:04:05 > /dev/date`. This is how a network sets the time.
+- Boards built with BIN_DATE 0 have no date, no uptime and no node date.
+
+SEE ALSO
+uptime, top

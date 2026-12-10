@@ -1,0 +1,70 @@
+ed - list a text file, or add, change or delete one line of it
+usage: ed FILE                    (the lines, numbered from 1)
+       ed FILE Na|Ni|Nc [TEXT...]  (TEXT after|before|instead of line N)
+       ed FILE Nd                 (delete line N)
+result: 0; -1 usage (bad N), open failed, not a file, write failed
+
+DESCRIPTION
+    One edit per command, after Unix ed's a / i / c / d. Nothing stays in memory between
+    commands, so a script or a remote agent edits a file with a few `ed` lines.
+    An edit copies FILE to a new version of itself a piece at a time (16 bytes), with the edit
+    made on the way: all or nothing (when the copy fails the old file stays), and a file larger
+    than the free heap can be edited. It writes FILE; the listing only reads.
+    A FILE that does not exist is made by `ed FILE 0a TEXT` (or `1i`).
+    The listing runs inside the command; on a stream that takes little at a time (netsh) it
+    goes on in a task named `ed` and the shell waits for it.
+
+OPTIONS
+    FILE    a file of a mounted file system (tfs, ...). A RAM file (a file made outside a
+            mount, e.g. /opt/ram) or a device is not edited (not a file); a RAM file can be
+            listed.
+    N       the line number, decimal, 0..32000:
+              Na  the new line goes after line N; 0a: before the first line; N 0..lines
+              Ni  the new line goes before line N; N 1..lines+1 (lines+1: at the end)
+              Nc  line N is replaced; N 1..lines
+              Nd  line N is removed; N 1..lines; no TEXT after it
+    TEXT    the new line: the words after N, one space between them, then a line end. Shell
+            quoting keeps blanks: "# a  comment". No TEXT: an empty line.
+
+OUTPUT
+    The listing, one line of FILE a line:
+        NNN  TEXT
+    NNN the line number, right-aligned in 3 places (more digits from 1000 on), then two
+    spaces, then the line as it is in the file. A line longer than a piece (about 90 bytes)
+    comes in parts; only the first part has the number. A last line without a line end gets
+    one. An empty file prints nothing.
+    An edit prints nothing when it succeeds.
+
+EXAMPLES
+    $ ed ~/new 0a put led1 1
+    $ ed ~/new 1a wait 500
+    $ ed ~/new 2a put led1 0
+    $ ed ~/new 1i "# a  comment"
+    The file is now the 4 lines "# a  comment", "put led1 1", "wait 500", "put led1 0".
+    $ ed ~/new 3c wait 250
+    $ ed ~/new 1d
+    $ ed ~/new
+      1  put led1 1
+      2  wait 250
+      3  put led1 0
+    $ ed ~/new 9c x
+    usage: ed FILE [Na|Ni|Nc TEXT | Nd]
+
+ERRORS
+    usage: ed FILE [Na|Ni|Nc TEXT | Nd]
+                    no FILE; a bad edit word (2x, 0d, 1d extra); N past the file's lines.
+                    The file is not changed.
+    open failed     (listing) FILE does not open: no such file
+    not a file      FILE is a device or a RAM file (edit), or cannot be sized (listing);
+                    nothing changed
+    write failed    the new version could not be written (file system full, ...); the old
+                    file is kept as it was
+    out of memory   (listing) no heap for the listing
+
+NOTES
+    Line numbers count '\n'; a last line without '\n' counts too. N at most 32000.
+    The file system must hold both versions while an edit runs.
+    A script that runs from FILE (as) must be restarted after FILE is edited.
+
+SEE ALSO
+    as, rc, cat, ft

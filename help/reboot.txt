@@ -1,0 +1,24 @@
+reboot - write the caches back and reset the board
+usage: reboot
+result: 0, then the board resets about 200 ms later
+
+DESCRIPTION
+Resets the chip, as power-up does: every task stops and the board starts again from its
+startup script. First it writes back what the block devices hold (as sync), then a task
+"reboot" waits 200 ms so the ttys send what they hold (the prompt, the last replies), writes
+back again and resets. The shell waits for it. Arguments are ignored.
+
+OUTPUT
+Nothing; the link or terminal then sees the board start again.
+
+EXAMPLES
+$ reboot
+
+NOTES
+- Changes state: everything in RAM is lost: RAM files, directories made by mkdir, the time
+  (date is "(not set)" again), the password (back to the default until the startup script
+  sets it). Files of the file systems on EEPROM or flash stay.
+- With no free task slot it resets at once, without the 200 ms.
+
+SEE ALSO
+sync, uptime, top

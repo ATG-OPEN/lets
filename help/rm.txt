@@ -1,0 +1,30 @@
+rm - remove a file, a RAM file or an empty directory
+usage: rm PATH
+result: 0; -1 not found, not empty, busy or not a file, bad argument
+
+DESCRIPTION
+Removes PATH. Changes state; there is no undo and no trash. Devices, commands and mount points
+stay; a directory must be empty; a file of tfs that a task has open stays.
+
+OPTIONS
+PATH    one file, RAM file or empty directory (no -r, no wildcards)
+
+EXAMPLES
+$ rm /tmp/g
+$ rm /tmp/g
+not found
+$ rm /dev/ee0
+busy or not a file
+$ rm /tmp
+not empty
+
+ERRORS
+not found            PATH does not exist
+not empty            PATH is a directory that holds entries, or a mount point (also an empty
+                     one: umount it first)
+busy or not a file   PATH is a device, a command or a node that is not a RAM file, or a file
+                     that is open
+bad argument         not one argument
+
+SEE ALSO
+ls, mv, umount

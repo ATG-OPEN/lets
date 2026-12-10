@@ -1,0 +1,13 @@
+sync - write back to the memories what the block devices still hold
+usage: sync
+result: 0
+
+DESCRIPTION
+Makes every block device write what it still holds in RAM to its memory (EEPROM, flash) now.
+Changes nothing else. Arguments are ignored. reboot does it by itself.
+
+EXAMPLES
+$ sync
+
+SEE ALSO
+reboot, df, mount

@@ -1,0 +1,23 @@
+umount - unmount a file system
+usage: umount DIR
+  DIR  where it is mounted (/mnt/ee)
+result: 0; -1 bad argument, umount failed
+
+DESCRIPTION
+Unmounts the file system mounted at DIR: its files are no longer reachable until it is mounted
+again; they stay on the device. Refused while a file of it is open.
+
+EXAMPLES
+$ umount /tmp
+$ umount /nothing
+umount failed
+
+ERRORS
+bad argument    not one argument
+umount failed   nothing is mounted at DIR, or a file of it is open (a task holds it: stop it)
+
+NOTES
+- Boards built with BIN_FILES 0 have no umount, mount, df, cp, mv and touch.
+
+SEE ALSO
+mount, df

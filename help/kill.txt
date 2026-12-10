@@ -1,0 +1,33 @@
+kill - stop a task by its name
+usage: kill TASK
+  TASK  a task's name as top shows it (at most 15 characters)
+result: 0 stopped; -1 not found, usage
+
+DESCRIPTION
+Stops the task named TASK at once: the kernel closes the handles it owns and frees its memory.
+The task gets no chance to switch its hardware off first (a pin it drove stays as it is).
+When several tasks have the name, the one with the lowest ID (top's first column) is stopped;
+run kill again for the next. A script runs as a task of its file's name: `kill blink`.
+
+OPTIONS
+TASK    the whole name, exactly as in top's NAME column (not an ID, not a part of a name)
+
+EXAMPLES
+$ kill idle
+$ kill nothing
+not found
+$ kill
+usage: kill TASK
+
+ERRORS
+usage: kill TASK   no TASK, more than one argument, or -help
+not found          no running task has that name (or the board has no /proc)
+
+NOTES
+- Changes state: the task's work stops for good; nothing restarts it.
+- `kill shell` stops the shell with the lowest ID, which may be the board's console shell.
+- It finds the task in /proc (IDs 0..99); a board built with VFS_PROC 0 finds nothing.
+- Boards built with BIN_TOP 0 have no kill and no top.
+
+SEE ALSO
+top, shell

@@ -1,0 +1,50 @@
+rc - run each line of a file as a shell command line (startup files)
+usage: rc FILE
+  FILE  a file of command lines; '#' lines and empty lines are skipped
+result: the number of lines run; -1 no FILE (rc: no FILE) or usage
+
+DESCRIPTION
+    Reads FILE a byte at a time and passes each line to system(), in order, as if it were
+    typed. Each line runs to its end before the next is read (a command that starts a task
+    returns at once; the task goes on). A failing line does not stop rc; the results of the
+    lines are not kept. rc changes nothing itself; the lines do.
+    For the parts of a board's startup that live in another file system (`rc /cfg/NAME` in
+    /boot/rc) and for optional files: a missing FILE prints one line and returns -1, and the
+    caller's startup goes on.
+    rc does not interpret the lines: no variables, no conditions (that is `as`). A line is
+    exactly what the shell takes.
+
+OPTIONS
+    FILE    the path; only its first 31 characters are used. Lines end at \n or \r (so \r\n
+            ends are fine). A line whose first character is '#' is a comment (a '#' after a
+            blank is NOT: the shell passes it to the command as a word). Leading blanks are
+            not removed, so an indented '#' line is run, not skipped.
+
+OUTPUT
+    Nothing of its own when all goes well; the lines' commands print what they print.
+
+EXAMPLES
+    The file /tmp/rc1 holds "# a comment", "", "app1 x", "lcmd", "echo done > /tmp/rcout".
+    This runs the last three lines (the result is 3) and prints what they print (here nothing):
+    $ rc /tmp/rc1
+
+    $ rc /tmp/none
+    rc: no /tmp/none
+
+    A /boot/rc line that runs an optional file of the board's configuration:
+    rc /cfg/passwd
+
+ERRORS
+    usage: rc FILE              no FILE, or more than one word after rc; result -1
+    rc: no FILE                 FILE does not open (no such file); nothing run; result -1
+    rc: FILE line N too long    line N has 128 bytes or more: it is NOT run (not cut);
+                                the other lines run. N counts every \n from 1.
+
+NOTES
+    A line holds at most 127 bytes (the shell's command line size). Longer comment lines
+    are skipped as comments.
+    `rc -h` is FILE "-h" when the board has no short help: it prints "rc: no -h".
+    A read error ends rc quietly with the count so far.
+
+SEE ALSO
+    as, ed, help

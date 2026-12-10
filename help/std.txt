@@ -1,0 +1,38 @@
+std - set the console: the streams of every task with none of its own
+usage: std NODE
+       std -t NODE
+  NODE  a node (ttyS1) or a file of a file system   -t  a terminal for a person
+result: 0; -1 with no message: wrong arguments, or NODE cannot be opened
+
+DESCRIPTION
+Opens NODE for reading and writing and makes it the console: stdin and stdout of every task
+that has none of its own, among them the shell the board starts. The old console is closed.
+The shell follows at once: what it had read from the old console is dropped, and it asks for
+the password on the new one. Changes state for the whole board.
+Without -t the console is for a program: whole lines in (ending '\n' or '\r'), no echo, and
+the prompt after each command (also one that printed nothing), so the program knows it is done.
+With -t it is a terminal for a person (screen, PuTTY): echo, Backspace, Ctrl-U, Ctrl-C, Up /
+Down for earlier lines, Tab to complete names; lines end with "\r\n".
+
+OPTIONS
+-t      a terminal for a person
+NODE    a bare node name (ttyS1), a path (/dev/ttyS1), or a file of a mounted file system
+        (std /net/shell: the shell over a packet port)
+
+EXAMPLES
+$ std ttyS1
+$ std -t ttyS1
+
+ERRORS
+std prints no message. -1 means: no NODE, too many arguments, an option other than -t, or
+NODE cannot be opened for reading and writing; the console is unchanged.
+
+NOTES
+- Careful: after std the shell no longer reads where you typed. A NODE nobody is on leaves
+  the board without a console until a reset or another shell (a startup script line).
+- A startup script sets the console: `ttyS1 -b 9600` then `std ttyS1`.
+- `link /dev/port ttyS1; std /dev/port` typed on ttyS1 hands the tty to the link with
+  nothing read in between.
+
+SEE ALSO
+shell, passwd, logout

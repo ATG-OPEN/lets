@@ -1,0 +1,97 @@
+pin-node - a pin (made by `pin`) used by its name
+usage: NAME [VALUE]                (print it | write VALUE, then print it)
+       NAME -i -l DELAY DELTA | NAME -o COUNT DELAY VALUE [DELAY VALUE]...
+       NAME -c -i|-o OFFSET K           (read | write scale)
+result: 0; -1 bad argument, read/write error, no memory
+
+DESCRIPTION
+    A pin node (/dev/NAME, made by `pin NAME PIN MODE` or by a board's C code) is one I/O
+    point read and written as one float in physical units: 0/1 for in, out; volts x K for
+    adc, rms; the duty 0..1 for pwm; 0..2^N-1 for bus.
+    Typed as a command: `NAME` prints its value; `NAME VALUE` writes VALUE (a number) and
+    prints the value read back (an output that cannot be read back prints nothing). In a
+    script: ArgScript `put NAME VALUE`, `get VAR NAME` (or C write() / read() of a float).
+    NAME and -i -s only read. -i -l and -o start a task named NAME (as it was typed: `led1` or
+    `/dev/led1`), shown by `top` and stopped by `kill NAME`. -o and `put` switch the pin.
+    -c changes the node's scale in RAM until the next reset.
+
+OPTIONS
+    (none)              read the value once and print it (OUTPUT)
+    VALUE               a number (1, 0, 0.25, -3): write it, then print the value read back
+    -i -s               the same as NAME alone
+    -i -l DELAY DELTA   a task: every 10 ms it reads the value and prints it when it moved by
+                        DELTA or more since the last print, or when DELAY s passed since the
+                        last print (DELAY below 0.1: only on change). Runs until `kill NAME`;
+                        a read error ends it quietly.
+    -o COUNT DELAY VALUE [DELAY VALUE]...
+                        a task: waits DELAY s (float; 0 or less: no wait), writes VALUE, then
+                        the next pair, ...; the whole sequence COUNT times (COUNT < 0: for
+                        ever, until `kill NAME`; COUNT 0 refused). The task ends after the
+                        last VALUE. A word left over after the pairs is ignored.
+    -c -i OFFSET K      the read scale: value = (raw - OFFSET) x K
+    -c -o OFFSET K      the write scale: raw = (value - OFFSET) x K, cut to a whole number
+                        raw is the point's own unit: 0/1 (in, out), ADC counts (adc), counts
+                        x 16 (rms), duty in 1/1000 (pwm), the bus value (bus). `pin` sets the
+                        scale so that value is in physical units; -c replaces it.
+    -help               prints the 5 option forms (OUTPUT), result 0
+
+OUTPUT
+    NAME, NAME VALUE, -i -s and each print of -i -l, one line:
+        NAME VALUE
+    NAME as typed, VALUE with 2 decimals (%.2f), e.g. "vin 18.15", "led1 1.00".
+    -o prints nothing (only "-write error" if a write fails).
+    -help prints these lines, each starting with a tab:
+        -o c [delay value]
+        -i -s
+        -i -l delay delta
+        -c -o offset k
+        -c -i offset k
+
+EXAMPLES
+    After `pin vin RB5 adc 11` (18.15 V at the pin's divider):
+    $ vin
+    vin 18.15
+
+    Switch an output on, then off (a PDU channel's relay: ch1en):
+    $ led1 1
+    led1 1.00
+    $ led1 0
+    led1 0.00
+
+    Print a supply when it changes by 0.5 V, or every 10 s; then stop it:
+    $ vin -i -l 10 0.5
+    $ kill vin
+
+    Blink led1 5 times: 0.5 s, on; 0.5 s, off:
+    $ led1 -o 5 0.5 1 0.5 0
+
+    Blink for ever, then stop:
+    $ led1 -o -1 0.2 1 0.8 0
+    $ kill led1
+
+    The write scale of an out point as `pin` sets it:
+    $ led1 -c -o 0 1
+
+    In an ArgScript (as):
+    put led1 1
+    get v vin
+
+ERRORS
+    bad argument    VALUE not a number, a missing or unknown word after -i or -c, `-i -s`
+                    with more words, -o with fewer than 3 words after it or COUNT 0
+    read error      (NAME, -i -s) the point has no read
+    write error     (NAME VALUE) the point cannot be written (an input, an adc)
+    out of memory   (-i -l, -o) no heap for the task's state
+    -write error    (-o task) the write failed (an input point, an adc): the task ends
+    (nothing, -1)   any other option (`NAME -x`), or no task slot for -l / -o
+
+NOTES
+    A write of fewer than 4 bytes is refused (`echo 1 > led1` fails); do not write text to a
+    pin node: 4 or more bytes of text are taken as a float's bytes.
+    DELAY and DELTA are seconds and the node's units; -i -l looks every 10 ms.
+    `NAME -h` prints nothing and gives -1 (there is no card per node): use `help pin-node`
+    or `NAME -help`.
+    SAFETY: NAME VALUE, -o and `put` switch the pin at once (a carrier's power channel).
+
+SEE ALSO
+    pin, argscript, top, kill

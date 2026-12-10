@@ -1,0 +1,76 @@
+ft - file transfer server on a DRN app port or a tty (clients: dcp)
+usage: ft [-f FREEDIR] NODE
+  -f FREEDIR  files under it need no LOGIN   NODE  a DRN app port (/drnp/224) or a tty
+result: 0 the task ft started; -1 usage, out of memory, cannot open or start
+
+DESCRIPTION
+    Starts the server of the file transfer protocol (DRN port 224, spec docs/v2/ft.md) as a
+    task named `ft` and returns at once: `top` shows it, `kill ft` stops it (the port, the
+    tty and its memory are freed with it; a new ft then gets the port). It answers up to 4
+    requests per turn and sleeps in poll() between them.
+    Clients (dcp on a Mac/Linux, the phone apps) read, list, write and delete files of the
+    board with it: scripts and configuration go on the board and can be read back.
+    Requests: IDENTIFY, CHALLENGE, LOGIN, LOGOUT, STAT, LIST, READ, OPEN, WRITE, CLOSE, DELETE.
+    Every file outside FREEDIR (also LIST, READ and STAT) needs LOGIN. LOGIN is a challenge:
+    HMAC-SHA256 with the shell's password (`passwd`; default 123456) over a 16-byte nonce;
+    the password never crosses the wire. A login ends with LOGOUT, a request from another
+    peer, or 10 minutes without a request. After a wrong LOGIN no CHALLENGE is answered for
+    2 s (one guess per 2 s, for all peers).
+    A written file goes to a temporary file DIR/~XXXXXXXX.ft next to the target, committed at
+    each WRITE (a transfer cut by a reset resumes), and replaces the target with one rename
+    when its CRC-32 is right: the target is the old file or the new one, never half.
+    A device node (e.g. /dev/fw, the firmware update) is written in place from byte 0, in
+    order: no temporary file, no resume; then `update /dev/fw` on the board.
+    ft changes files of the board (writes, renames, deletes) only on a client's request.
+
+OPTIONS
+    -f FREEDIR  files under FREEDIR are read, written and deleted without LOGIN; FREEDIR
+                itself can be listed but not deleted. It must be a mount of its own on a
+                LETS board (tfs is flat: /cfg/user cannot exist), e.g. /user. Without -f
+                everything needs LOGIN.
+    NODE        a DRN app port: its companion .N exists (/drnp/.224), or NODE is not a
+                device (then ft makes .N, as netsh does: N becomes an app port). One payload
+                is one message; the answer goes to the sender (AUTO).
+                A device is a tty: byte8 framing with CRC16, one message per packet, the peer
+                is the line; a damaged packet is not answered (the client asks again).
+
+OUTPUT
+    Nothing when it starts well. The protocol's answers go to the peer, never to the shell.
+
+EXAMPLES
+    $ ft -f /user /drnp/224
+    $ ft -f /user /dev/ttyS2
+
+    When FREEDIR is not a directory ft says so and starts with LOGIN only:
+    $ ft -f /cfg/user /drnp/224
+    ft: free directory /cfg/user is not a directory: every file needs LOGIN
+
+    From a Mac (the client), a firmware image into the board's /dev/fw:
+    dcp build/drn-v2-pic24m.img NODE:/dev/fw
+
+ERRORS
+    usage: ft [-f FREEDIR] NODE
+                    a wrong word count, a FREEDIR that is not an absolute path (or has '..',
+                    or is longer than 63), or a NODE path too long
+    out of memory   no heap for the server (about 0.6 KB on a port, 0.9 KB on a tty)
+    ft: free directory DIR is not a directory: every file needs LOGIN
+                    a warning; ft starts anyway
+    ft: cannot open DIR/.N
+                    the companion .N could not be made (e.g. no free app slot)
+    ft: cannot start on NODE
+                    NODE does not open (no such tty, the port is held by another task), no
+                    heap for the tty's framing, or no task slot; a .N it made is removed
+
+NOTES
+    The protocol's status codes (in the answers): 0 ok, 1 refused (LOGIN needed, a bad or
+    old nonce/MAC, CHALLENGE paced), 2 not found, 3 no space, 4 bad path (also a name longer
+    than 15 characters, refused at OPEN), 5 CRC wrong (the temporary file is deleted), 6 busy
+    (another write is open), 7 I/O error (also: LOGIN on a shell built without
+    SHELL_PASSWORD_HMAC, then only FREEDIR is reachable).
+    A message is at most 160 bytes; READ and WRITE carry up to 154 data bytes; paths up to 63.
+    A write to the DRN port that the way does not take (full) drops that answer; the client
+    asks again.
+    Not on the PIC24FJ64GP202 floor build (about 9.5 KB of flash).
+
+SEE ALSO
+    passwd, update, netsh, ls

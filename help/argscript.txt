@@ -1,0 +1,352 @@
+argscript - the script language of `as`
+usage: as FILE [ARGS...]
+  a line: a keyword statement, :LABEL, # comment, or any shell command line
+result: an error of the script stops it with "NAME line N: MESSAGE"; $? holds the last result
+
+DESCRIPTION
+    A script is a text file run by `as FILE [ARGS...]` (or by its name when it is in /home).
+    It runs as a task: other tasks keep running; `wait` and `recv` sleep; a long stretch of
+    lines gives up the CPU after about 4 ms. One line is one statement.
+
+  Lines
+    (empty)          skipped
+    # TEXT           a comment line
+    :NAME            a label, the target of `goto NAME` and `run TASK NAME`; skipped when reached
+    KEYWORD ...      a statement: the first word is exactly one of
+                     set if else end case of while repeat break goto wait read write get put
+                     recv take pack send run exit
+    anything else    a shell command line: run by system() as if typed (after $ substitution);
+                     its result goes to $?. `settings`, `$cmd x`, `kill`, `echo` are commands.
+    Leading and trailing blanks (space, tab) are ignored; indentation is free. Lines end with
+    \n (a \r before it is dropped).
+    A '#' starts a comment also after a blank when a blank or the line end follows it:
+    `set v 3   # volts` has a comment; `#$c2` and `$#` are no comments; a '#' inside a
+    "quoted" word is text.
+    A line holds at most 95 characters as written (indentation counted; only blanks, or a
+    comment that starts within the 95, may go past) and at most 95 after substitution; a
+    keyword line at most 16 words. More: error `line too long`.
+
+  Words (keyword lines)
+    A keyword line is split into words at blanks FIRST, then each $reference is replaced inside
+    its word: a reference is always one word, also when its value is empty or holds blanks
+    (`if $x == zoom` works with an empty x).
+    "double quotes" make one word that may be empty or hold blanks: "" or "not ready".
+    $references are replaced inside quotes too. A quote opens only at the start of a word.
+    Operators and inner keywords (== != < > <= >= in and or + - * / % & | `if` after else)
+    count only when written literally, never when they come from a variable.
+  Command lines
+    Plain text substitution: each $reference is replaced in the text and the whole line goes
+    to system() (the shell then splits it, with its own quoting).
+
+  Values
+    Every value is text; a number is text that reads as a number.
+    $NAME     a variable; NAME 1..7 letters, digits or '_', first a letter or '_', case
+              matters. An unknown name (also a longer one) is empty.
+    $0        the script's name (its task name; in a `run` task, that task's name)
+    $1 .. $9  the arguments; a missing one is empty. One digit only: $12 is $1 then "2".
+    $#        how many arguments (0..9)
+    $?        the result of the last command line or of read, write, get, put, recv, take,
+              send, run (other statements leave it); 0 at the start
+    A '$' not followed by one of these is a plain '$'.
+    Variables: at most 8 per script, each holds at most 23 characters (longer text is cut).
+    A variable is made by the first set, read, get or take that names it. Variables are the
+    script's own; a `run` task gets a copy.
+
+  Numbers
+    Whole: decimal (42, -7, +5) or hex (0x1F, 0X1f; up to 8 hex digits). Whole numbers are
+    int32 (-2147483648..2147483647); 2147483648..4294967295 (u32) is kept exact as text and
+    in pack and comparisons, but counts as a float in math.
+    Float (32 bit): with a point or an exponent (2.5, 1e3, -0.5).
+    Math on two whole numbers is int32 (wraps around); with a float it is float math.
+    A float result is stored with the fewest digits (7, 8 or 9) that read back as the same
+    float: 1 / 3.0 is 0.33333334, 1.1 * 30.3 is 33.329998, 7 / 2.0 is 3.5.
+    A very big or very small float prints with an exponent (C %g style).
+
+  Statements
+    (The words in CAPITALS are what the script puts there. A NODE is a path or a node name.)
+
+  set NAME A OP B
+    Math, when there are exactly three words after NAME and OP is written literally:
+      + - *   sum, difference, product (whole: int32, wraps)
+      /       quotient: whole / whole is whole, cut toward 0 (7 / 2 is 3); else float
+              (7 / 2.0 is 3.5)
+      %       remainder of the whole parts (-7 % 3 is -1)
+      & |     bitwise and, or of the whole parts (0x80 | 3 is 131)
+    A or B not a number (also an empty variable): error `not a number`.
+    / or % by 0: error `divide by zero`.
+  set NAME WORDS...
+    Anything else: NAME = the words, one blank between them (`set msg pump on` is "pump on",
+    `set e 5*2` is the text "5*2", `set x 1 + 2 + 3` is the text "1 + 2 + 3", `set x` or
+    `set x ""` is empty). One operation per set.
+    A bad NAME, a 9th variable or no heap: error `bad variable`.
+
+  Conditions (if, else if, while)
+    One or more terms joined by `and` / `or`, worked out left to right, no precedence, no
+    parentheses: `a or b and c` is (a or b) and c.
+      A               true when A is not empty and not a number equal to 0 (0, 0x0, 0.0)
+      A == B          also != < > <= >= ; both numbers: compared as numbers (0x10 == 16);
+                      else as text, byte by byte (strcmp)
+      A in LO..HI     true when A is a number and LO <= A <= HI (LO and HI must be numbers,
+                      written as one word: `$c in 0x20..0x7E`)
+    No condition, an unknown operator, a missing B, `in` without LO..HI: error `bad argument`.
+
+  if COND / else if COND / else / end
+    Runs the first part whose condition holds, or the `else` part, then goes on after `end`.
+    `else if` is one line and shares the if's `end`. The plain `else` must be the last part:
+    an `else` after it is `else without if`. `else` outside an if or case: `else without if`.
+
+  case VALUE / of V1 [V2...] / else / end
+    Runs the part after the first `of` that names VALUE (compared as a condition's == does:
+    `of 0x01` matches 1, else text), up to the next of, else or end; `else` runs when no `of`
+    matched; without it nothing runs. Only the first 23 characters of VALUE count.
+    `of` outside a case or after the `else`: `of without case`; `else if` in a case:
+    `else without if`.
+
+  while COND / end
+    Checks COND before every round, with the variables as they are then.
+  repeat N / end
+    N rounds; N read once; N not a number, 0 or less: the body is skipped; more than 65535:
+    error `bad argument`. A float N counts its whole part.
+  break
+    Leaves the innermost while / repeat (also from inside if and case in it); goes on after
+    its `end`. Outside a loop: `break without loop`.
+  goto NAME
+    Goes on at the line after `:NAME` (looked for from the top of the file; the first match).
+    Closes every open block: jumping out of a loop is safe; into a block is not (its `end`
+    then gives `end without block`). No such label: `not found`.
+    Blocks (if, case, while, repeat) nest at most 6 deep: more is `too deep`.
+    A skipped block with no `end` before the file ends: `missing end`; `end` with no open
+    block: `end without block`.
+
+  wait MS
+    Sleeps at least MS milliseconds (a whole number; `wait $t` works), other tasks run.
+    0, a negative or a non-number does not wait (no error). Any length (split into 30 s steps).
+    A float waits its whole part (`wait 1.5` is 1 ms).
+
+  read VAR NODE      opens NODE, reads up to 23 bytes into VAR without its trailing \r \n,
+                     closes it. $? = bytes read (-1: NODE does not open or the read failed)
+  write NODE TEXT... opens NODE (write, append), writes the words of TEXT, one blank between
+                     them; \n in the text writes a line end; closes it. $? = bytes written.
+                     To the port the script holds (recv): an answer to the last sender.
+  get VAR NODE       reads one binary float (4 bytes) from NODE into VAR as text (pin nodes);
+                     $? = bytes read (4); VAR keeps its text when the read fails
+  put NODE VALUE     writes VALUE as one binary float (4 bytes, the MCU's byte order) to
+                     NODE: `put led1 1` switches the pin node led1 on. VALUE not a number:
+                     error `not a number`. $? = bytes written (4), -1 refused / no node
+    A NODE that does not open gives $? = -1 and the script goes on. Use get/put for float
+    nodes (pins), read/write for text (files, UARTs, displays).
+
+  Message ports and binary messages
+    A message port is a path whose companion .N exists (/drn/193 with /drn/.193): each read
+    is one message (1..160 bytes), each write one message, sent to the sender of the message
+    read last (AUTO). Fields are binary, big-endian.
+
+  recv PORT [MS]
+    The first time: claims PORT (opens it; one owner) and keeps it until the script ends.
+    Then waits for the next message (the task sleeps; poll() wakes it). The take cursor goes
+    back to 0 and any answer under way is dropped.
+    $? = the message's length, or -1 when none came in MS ms (MS 0: none waiting now;
+    MS left out: wait without end; MS up to 4294967295).
+    A second, other port: `one port only`; a port another task holds: `port busy`.
+  recv NODE [MS [N]]
+    NODE without a .N companion (a tty, /dev/spi1, /dev/i2c1) is a stream: opened for this
+    recv only. Without N: waits for the first bytes that come (one read). With N (1..159;
+    other values mean 160): waits until N bytes came or MS ms are over.
+    $? = the bytes received (fewer than N: a short reply), -1 none in MS ms or NODE does not
+    open. MS 0: what is there now. The bytes replace the held port's message in the buffer.
+  take VAR TYPE [@N]
+    The next field of the message (or of the bytes a stream recv got), at the cursor; the
+    cursor moves past it. @N first puts the cursor at byte N (0-based, up to 160).
+    $? = the bytes taken; past the end: VAR empty and $? = -1.
+    TYPE    bytes   value
+    u8 i8   1       unsigned / signed (i8: 0xFF is -1)
+    u16 i16 2       big-endian
+    u32 i32 4       u32 up to 4294967295, exact
+    f32     4       IEEE float, big-endian
+    str8    1+len   a length byte, then that many bytes of text
+    word    -       the next word of a text message (blank, tab, \r, \n part words)
+    text    -       the rest of the message without leading spaces and trailing \r \n;
+                    bytes below 0x20 and 0x7F become '.'
+    VAR holds at most 23 characters. A bad TYPE or @N: `bad argument`. take after a pack
+    (the message is gone): `message gone`.
+  pack ITEM...
+    Adds ITEMs to the answer being built (for long or looped answers).
+  send NODE ITEM...
+    Adds ITEMs, writes the whole answer to NODE as ONE write, and clears the answer.
+    To the held port: one message to the sender of the message received last. To another
+    message port: opened for this write. To a tty: the bytes on the line; to /dev/spi1: one
+    SPI transaction; to /dev/i2c1: ADDR NREAD DATA... as one I2C transaction.
+    $? = bytes written (0: the router's way was full, -1: refused or NODE does not open).
+    ITEM forms:
+      NUMBER          one byte (0x80, 255, $type); cut to 8 bits
+      u8:V i8:V u16:V i16:V u32:V i32:V
+                      V cut to the field's bits, big-endian (u16:256 is 01 00, i8:-1 is ff)
+      f32:V           V as a 4-byte IEEE float, big-endian
+      str8:TEXT       a length byte, then TEXT (one word; str8:$name)
+      sum8 sum8:N     one byte: the sum modulo 256 of the answer's bytes from byte N (0) on
+      xor8 xor8:N     one byte: the XOR of the answer's bytes from byte N (0) on
+      msg msg:N       the message received last, from its byte N on (relay a reply)
+    A float V to a whole field is cut toward 0. V not a number, an unknown TYPE:V or a bare
+    type name (u8): `not a number`. word:/text: or a bad check/msg N: `bad argument`. Over 160:
+    `message too long`. msg after the answer grew over the kept message: `message gone`.
+    One 160-byte buffer holds the message received, then the answer: take every field you
+    need before the first pack/send item.
+
+  run TASK LABEL
+    Starts a new script task TASK at the line after :LABEL (LABEL without its colon), with a
+    copy of the variables and arguments; $0 there is TASK. The two then run independently
+    (share data through a node). $? = 0. No TASK or LABEL: `bad argument`; no such label:
+    `not found`; no heap or task slot: `out of memory`.
+  exit
+    Ends this script (its port is let go). In a `run` task it ends that task only.
+    The script also ends after its last line. `kill NAME` (a shell command) stops any script.
+
+OUTPUT
+    Shell commands and echo print to the script's stdout (where the shell prints), never to a
+    message sender: answer a port with send or write.
+    An error of the script prints one line and stops the script:
+        NAME line N: MESSAGE
+    NAME is $0, N the line number (from 1). Errors of commands never stop a script: they go
+    to $? (0 success, negative failure).
+
+EXAMPLES
+    A blink (pin node led):
+        repeat 3
+            put led 1
+            wait 100
+            put led 0
+            wait 100
+        end
+
+    set i 0
+    set i $i + 1
+    set half 7 / 2
+    set avg 7 / 2.0
+    set flags 0x80 | 3
+    set msg pump on
+    set e 5*2
+    echo $i $half $avg $flags $msg $e
+    prints: 1 3 3.5 131 pump on 5*2
+
+    set n 0
+    while $n < 10
+        set n $n + 1
+        if $n == 5
+            break
+        end
+    end
+    echo stopped at $n
+    prints: stopped at 5
+
+    A retry with goto and $?:
+        set tries 0
+        :retry
+        set tries $tries + 1
+        mount ee0 /mnt/ee
+        if $? < 0 and $tries < 3
+            wait 10
+            goto retry
+        end
+        echo tries $tries
+
+    A server on DRN port 193 (a request is a type byte and its fields):
+        set port /drn/193
+        while 1
+            recv $port
+            take type u8
+            case $type
+            of 0x00
+                send $port 0x80 str8:am.atg.pelco u16:0x0100 u8:1 str8:Camera
+            of 0x02
+                take dir u8
+                if $dir in 0..2
+                    zoom $dir
+                    send $port 0x82 $?
+                else
+                    send $port 0xFF $type 3
+                end
+            else
+                send $port 0xFF $type 1
+            end
+        end
+    The answer to the request 00 is the 24 bytes
+    80 0c 61 6d 2e 61 74 67 2e 70 65 6c 63 6f 01 00 01 06 43 61 6d 65 72 61.
+
+    Fields: after `recv /drn/193` of 01 02 03 ff ff fe ff ff ff ff ff ff ff fb,
+        take a u8 / take b u16 / take c i8 / take d i16 / take e u32 / take f i32
+        echo $a $b $c $d $e $f $?
+    prints: 1 515 -1 -2 4294967295 -5 4
+
+    Check bytes on a tty:
+        send /dev/ttyS3 0xFF 1 0x00 0x4F u16:0x1234 sum8:1   # FF 01 00 4F 12 34 96
+        send /dev/ttyS3 0xA0 0 0x00 0x20 0 0 0xAF xor8      # A0 00 00 20 00 00 AF 2F
+
+    A request and its reply relayed to a port's client:
+        recv /dev/ttyS3 0 160                  # drop what came before
+        send /dev/ttyS3 0xFF 1 0 0x51 0 0 sum8:1
+        recv /dev/ttyS3 300 7                  # up to 7 bytes in 300 ms
+        set n $?
+        send /drn/193 0x89 0 $n msg            # 89, status, count, the bytes
+
+    SPI (chip select: a pin node given to the bus once) and I2C:
+        spi1 -c cs3 -s 1000000 -m 0
+        send /dev/spi1 0x9F 0 0 0              # one transaction
+        recv /dev/spi1 0                       # its 4 received bytes: $? 4
+        take id u16 @1
+        send /dev/i2c1 0x48 2 0x00             # chip 0x48: write 00, read 2; $? -1 no answer
+        recv /dev/i2c1 0                       # the 2 bytes: $? 2
+        take t i16
+
+    Two tasks from one file:
+        run fast fast
+        run slow slow
+        exit
+        :fast
+        while 1
+            put led 1
+            wait 100
+        end
+        :slow
+        while 1
+            put led 2
+            wait 250
+        end
+
+ERRORS
+    Printed as "NAME line N: MESSAGE"; the script stops.
+    bad variable        bad or too long NAME, all 8 variables in use, or no heap for one more
+    bad argument        bad condition (no condition, unknown operator, `in` without LO..HI),
+                        repeat over 65535, run without TASK and LABEL, bad TYPE, @N or check
+                        item N, a word:/text: item in pack/send
+    not a number        math set, put, or a pack/send item whose value is not a number
+                        (also an unknown TYPE:V item)
+    divide by zero      / or % by 0
+    too deep            more than 6 nested blocks
+    missing end         a skipped block (or one left by break) has no `end`
+    end without block   `end` with no open block (often after a goto into a block)
+    else without if     else outside if/case, else if in a case, else after the plain else
+    of without case     of outside a case, or after its else
+    break without loop  break outside while/repeat
+    not found           goto or run to a label that does not exist
+    line too long       over 95 characters (as written or after substitution), over 16 words
+    out of memory       run, recv or pack found no heap or task slot
+    one port only       recv of a second message port
+    port busy           recv of a port another task holds
+    message gone        take after pack; msg after the answer grew over the kept message
+    message too long    the answer over 160 bytes
+    -as: cannot read    (no line number) the script's file could not be opened for about 2 s
+
+NOTES
+    No precedence, one operation per set, operators must be written (not from variables).
+    Whole numbers are int32: 2147483647 + 1 is -2147483648; write a point for float math.
+    A label is found by reading from the file's start, then cached (8 jumps per script):
+    restart a script after editing its file.
+    A command line runs to its end inside the script's turn: a long command delays the
+    others as it does when typed.
+    The script's last command line outside any block frees the script first, then runs.
+    Scripts started from C (argscript_start) have no file; everything else is the same.
+    Sizes: 8 variables, 7-character names, 23-character values, 6 nested blocks, 16 words,
+    95 characters a line, 9 arguments, 160-byte messages, files under 64 KB.
+
+SEE ALSO
+    as, kill, top, pin, pin-node, ed

@@ -1,0 +1,128 @@
+update - install a firmware image (dual partition PIC24), on trial
+usage: update FILE|/dev/fw    (check, write, swap: the new one runs on trial)
+       update -c | -a S | -s  (confirm now | after S s | status)
+       update -v FILE         (check only)
+result: 0 (the job prints its outcome); -1 refused at once, usage
+
+DESCRIPTION
+    For a PIC24FJ1024GA610/GB610 family chip (GA606 boards) in dual partition mode: the
+    running firmware is in the active partition, the new one goes to the inactive one.
+    `update FILE` runs a task named `update`, a step a turn (other tasks and links keep
+    running); the shell waits for it (Ctrl-C or `kill update` stops it before the swap):
+      1. FILE checked: header (magic LFW1, chip, partition, segments), SHA-256 over all of it
+      2. written to the inactive partition, each double word read back
+      3. the whole image hashed again from the flash
+      4. /boot and /cfg copied over to the new partition
+      5. the swap (BOOTSWP): the new firmware starts at once, ON TRIAL. The board restarts
+         from its reset vector: shell sessions and links drop.
+    The new firmware confirms itself after 60 s of running (the board's setting) or at
+    `update -c`. A firmware on trial that resets before it is confirmed (crash, watchdog,
+    power) is gone: the old one boots again with its /boot and /cfg as they were. Nothing
+    touches the active partition except the confirmation, so a power loss at any moment
+    leaves a firmware that boots. What a trial writes to /cfg is lost if it rolls back.
+    `update /dev/fw` does steps 3-5 for an image already written to /dev/fw (the inactive
+    partition as a file: `dcp fw.img NODE:/dev/fw` over ft streams straight into the flash).
+    WRITES the flash (inactive partition) and restarts the board (steps 2-5); -c writes one
+    word of the active partition; -s and -v only read.
+
+OPTIONS
+    FILE        an image file on any mounted file system (made on the host, drn-boards
+                tools/fwimg.py), or /dev/fw
+    -c          confirm the running firmware now: from now on a reset runs it
+    -a S        while on trial: confirm by itself after S seconds of running (0: only by
+                `update -c`). Prints nothing; does nothing when already confirmed.
+    -s          status (OUTPUT)
+    -v FILE     check FILE (header, chip, SHA-256) and print its version; writes nothing.
+                Works also on trial. `update -v /dev/fw` is refused ("/dev/fw is busy").
+    other       the usage line, result -1
+
+OUTPUT
+    update FILE, the lines as the job goes (VERSION the image's version text):
+        update: "VERSION", BYTES bytes, SHA-256 ok       (after step 1; -v ends here)
+        update: verifying "VERSION"                       (step 3)
+        update: starting "VERSION" on trial               (then the swap)
+    After the new firmware has run 60 s (or at update -c):
+        update: confirmed (boot sequence N)
+    N is the boot sequence number (4094 at the first update, one less each update; a reset
+    runs the partition with the lower valid number).
+    update -s:
+        partition P active (reset|swap), confirmed
+        partition P active (swap), on trial: confirmed in S s
+        partition P active (reset), on trial: `update -c` confirms it
+        active   seq N|none|bad, "VERSION", sha256 XXXXXXXX..
+        inactive seq N|none|bad, "VERSION", sha256 XXXXXXXX..
+    The first line is one of the three forms. P is the physical partition (1 or 2), reset or
+    swap how it was started. Each seq line ends either with the version and the first 4 bytes
+    of the image's SHA-256 in hex, or with ", no image header". seq none: no number (on trial,
+    never confirmed, or an image being written); bad: a half written number.
+
+EXAMPLES
+    $ update -s
+    partition 1 active (reset), confirmed
+    active   seq 4094, "test A", sha256 95778fa4..
+    inactive seq none, no image header
+
+    $ update /mnt/b.img
+    update: "test B", 16000 bytes, SHA-256 ok
+    update: verifying "test B"
+    update: starting "test B" on trial
+
+    After the swap, on the new firmware:
+    $ update -s
+    partition 2 active (swap), on trial: confirmed in 60 s
+    active   seq none, "test B", sha256 da160dad..
+    inactive seq 4094, "test A", sha256 95778fa4..
+    $ update /mnt/c.img
+    update: the running firmware is on trial: `update -c` first
+    $ update -c
+    update: confirmed (boot sequence 4093)
+
+    From the Mac, then on the board's shell:
+    dcp build/drn-v2-pic24m.img NODE:/dev/fw
+    $ update /dev/fw
+
+ERRORS
+    Refused at once (result -1, nothing written):
+    update: the chip is not in dual partition mode
+    update: BOOTSWP is disabled in the configuration bits   (load a firmware with BTSWP by PICkit)
+    update: the running firmware is on trial: `update -c` first
+    update: no lower boot sequence number left                (4094 updates used up)
+    update: /dev/fw is busy          an image is being written to /dev/fw or update runs
+    update: no memory / update: no task
+    update: no FILE                  FILE does not open
+    usage: update FILE | update /dev/fw | update -s | update -c | update -a S | update -v FILE
+    update: can't confirm            (-c) not dual partition, or the confirmation word is
+                                     half written (a reset boots the other firmware)
+    update: not in dual partition mode: no update     (-s)
+    From the job (result 0; nothing was swapped; the running firmware is untouched):
+    update: not a firmware image                 not LFW1, or a wrong format/header size
+    update: an image for another chip or partition mode
+    update: a bad header / update: a bad payload length
+    update: a segment out of the partition
+    update: a segment over the info page or /boot and /cfg
+    update: the file is shorter than its image / update: the file is longer than its image
+    update: SHA-256 does not match: the file is damaged     the copy is broken: copy it again
+    update: SHA-256 does not match: the image is damaged    (while writing the flash)
+    update: the image sets the boot sequence word
+    update: read error / update: the file can't be read again / update: the file ended early
+    update: writing the flash failed
+    update: no image in /dev/fw                  /dev/fw holds no whole image (write it again)
+    update: the flash does not hold the image (SHA-256)
+    update: copying /boot and /cfg failed
+    update: the swap did not happen
+    Others:
+    update: /dev/fw closed at POS of TOTAL bytes: no image
+                    a writer of /dev/fw stopped early; `update /dev/fw` then refuses
+    update: the confirmation failed: a reset boots the other firmware
+                    (the 60 s confirmation) the new firmware is not kept after a reset
+
+NOTES
+    The result 0 of `update FILE` means the job ran: read its lines to know the outcome.
+    A successful update ends with the swap, so the shell never gets a prompt after it.
+    SHA-256 runs at about 77 ms a KB (8 MIPS): a 200 KB image takes ~16 s a pass, and
+    `update FILE` hashes it three times.
+    Integrity only (SHA-256), no signature: who may write /dev/fw or a file is ft's LOGIN.
+    Not on single-partition chips (no /dev/fw, update says not in dual partition mode).
+
+SEE ALSO
+    ft, reboot, top

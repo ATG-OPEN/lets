@@ -1,0 +1,23 @@
+pwd - print the working directory
+usage: pwd
+result: prints the path; 0
+
+DESCRIPTION
+Prints the working directory of the shell (or task) it runs in, as a full path. Only reads.
+Arguments are ignored.
+
+OUTPUT
+One line: the path, e.g. /mnt/ee. The home is printed as its path (/home), not as ~.
+
+EXAMPLES
+$ pwd
+/
+$ cd /mnt/ee
+$ pwd
+/mnt/ee
+
+NOTES
+- The result is -1, with nothing printed, only when the path does not fit (63 characters).
+
+SEE ALSO
+cd, ls

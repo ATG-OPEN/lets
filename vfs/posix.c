@@ -24,6 +24,8 @@
 #include <stdarg.h>
 #include <errno.h>
 
+extern int vfs_help_short(const char *name) __attribute__((weak)); /* bin/help.c, if linked */
+
 /* -------------------------------------------------------------------------- */
 
 #define POSIX_STDOUT_SIZE 128u /* stdout line buffer */
@@ -446,6 +448,11 @@ static inline __attribute__((always_inline)) int posix_run(void)
 
 	if (argc < 1) {
 		return -1;
+	}
+
+	/* NAME -h: the command's short help, when the board has one (bin/help.c); else NAME runs */
+	if (argc == 2 && strcmp(argv[1], "-h") == 0 && vfs_help_short != NULL && vfs_help_short(argv[0])) {
+		return 0;
 	}
 
 	bool found;

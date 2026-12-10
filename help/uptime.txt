@@ -1,0 +1,21 @@
+uptime - print the time since the last reset
+usage: uptime
+result: prints "up D days hh:mm:ss"; 0
+
+DESCRIPTION
+Prints how long the board has run since its last reset (power-up, watchdog, reboot). Only
+reads. It does not change when the date is set. Arguments are ignored.
+
+OUTPUT
+"up D days hh:mm:ss": D whole days, then hours (00..23), minutes and seconds.
+
+EXAMPLES
+$ uptime
+up 57 days 22:43:11
+
+NOTES
+- The first line of top shows the same time as "up Dd hh:mm:ss".
+- Boards built with BIN_DATE 0 have no uptime and no date.
+
+SEE ALSO
+date, top

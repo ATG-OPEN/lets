@@ -1,0 +1,43 @@
+mount - mount a file system from a block device, or list the mounts
+usage: mount [-f] [-t TYPE] DEVICE DIR
+       mount           (no arguments: the list, as df)
+  -f  format DEVICE if it holds no file system   -t TYPE  tfs (default), one
+result: 0 (no arguments: the number listed); -1 usage, mount failed
+
+DESCRIPTION
+Mounts the file system on block device DEVICE at directory DIR: its files are then under DIR.
+With -f, a device that holds no readable file system is formatted (with mkfs's defaults) and
+mounted; one that holds a file system is mounted as it is, nothing is lost.
+
+OPTIONS
+-f        format DEVICE when mounting it fails (an empty SRAM after power-up)
+-t TYPE   the file system type: tfs (the default); one (a one-file /boot) on boards that have it
+DEVICE    a block device: a bare name (ee0) or a path (/dev/ee0); ls -l /dev shows them as b
+DIR       where to mount it (/mnt/ee, /tmp): an empty directory, or made when it is not there
+
+OUTPUT
+Nothing when it mounts. No arguments: the table of df.
+
+EXAMPLES
+$ umount /tmp
+$ mount ram1 /tmp
+$ mount ram1 /tmp
+mount failed
+$ mount
+Device     Type       Size      Used     Avail  Mounted on
+ram1       tfs        6912         0      6912  /tmp
+ee0        tfs       31232       128     31104  /mnt/ee
+
+ERRORS
+usage: mount [-f] [-t type] source path
+                an unknown option, or not DEVICE and DIR
+mount failed    no such block device or type, no file system on it (use -f), it is mounted
+                already, DIR is not an empty directory, or no free directory entry or heap
+
+NOTES
+- -f erases a device whose file system cannot be read (also a damaged one).
+- A startup script mounts what the board has: `mount -f ram1 /tmp`, `mount ee0 /mnt/ee`.
+- Boards built with BIN_FILES 0 have no mount, umount, df, cp, mv and touch.
+
+SEE ALSO
+umount, df, mkfs

@@ -1,0 +1,36 @@
+cp - copy a file, or what a node gives, to a file
+usage: cp FROM TO
+  FROM  a file or a node   TO  a file (made or replaced) or a directory (the same name in it)
+result: 0; -1 bad argument, open failed, out of memory, a write that failed
+
+DESCRIPTION
+Reads FROM and writes TO. A file is copied to its end; a device or a port gives one read of at
+most 64 bytes. TO is made, or replaced as a whole. When TO is a directory, the copy gets FROM's
+name in it. It works between file systems (mv does not). A copy that fails is dropped: on a
+file system the old TO stays as it was (a write is committed only at the end).
+
+OPTIONS
+FROM    a path or a bare node name
+TO      a file path, a directory, or a node (a node gets the bytes written to it)
+
+EXAMPLES
+$ cp f /tmp
+$ ls -l /tmp
+-rw-     18 f
+$ crc /tmp/f
+18 FC1CB432 ok
+$ cp /nothing /tmp
+open failed
+
+ERRORS
+bad argument    not two arguments
+open failed     FROM cannot be read, or TO cannot be made (no file system, no free entry)
+out of memory   no heap for the buffer (64 bytes and a path)
+(no message)    -1 after a write that failed (the file system is full): TO is unchanged
+
+NOTES
+- Changes state: writes TO.
+- Boards built with BIN_FILES 0 have no cp, mv, df, mount, umount and touch.
+
+SEE ALSO
+mv, cat, crc, df

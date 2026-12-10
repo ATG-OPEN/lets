@@ -1,0 +1,62 @@
+clk - the clock guard: Fcy against the LPRC, its boots and faults
+usage: clk [clear]
+  clear  empty the record (boots, resets, faults)
+result: 0; -1 usage (any other argument)
+
+DESCRIPTION
+    PIC24 (PIC24FJ GA606/GA610/GB606/GB610) clock guard. A supply transient can leave the
+    oscillator running several times too fast with every clock register right; the guard
+    counts the 31 kHz LPRC on Timer1 against the scheduler's clock (Fcy) about once a second.
+    Off by more than PERCENT (40 %) from nominal: a fault record, then a software reset (top
+    shows `reset software`); at most RESETS (5) such resets in a row with no good measurement
+    between them, then the board stays up and records one fault a boot.
+    `clk` measures the clock now (about 66 ms, busy: the other tasks wait) and prints the
+    record. The record is in RAM that resets keep (MCLR, brown-out, watchdog, software,
+    trap); a power-on reset starts it again, and so does `clk clear`.
+    `clk` exists only when the firmware has the guard on (LETS_CLKGUARD in main.c).
+
+OPTIONS
+    (none)  measure and print (OUTPUT); reads only
+    clear   empty the record (boot counter, resets, faults) and print "clk: cleared"
+
+OUTPUT
+    now RATE last RATE nominal FCYHz +-PERCENT%
+    boots B resets R row W/MAX faults F
+    bN RATE pre KkHz RXXXX OXXXX DXXXX TXXXX [oswen] [lock]       (up to 4, newest first)
+    F bN up Ss RATE RXXXX OXXXX DXXXX TXXXX [oswen] [lock]        (up to 4, newest first)
+    RATE      a clock as Hz ("15984000Hz"), or as % of nominal ("99.9%") when the firmware
+              gives no nominal Fcy; 0Hz: no measurement (the LPRC or the clock does not count)
+    now       measured by this command; last: at the last periodic check
+    nominal   the Fcy the firmware believes it has, and the fault limit in %
+    boots B   boots since the record started; R: the guard's resets in all; W/MAX: its
+              resets in a row now / the most it makes; F: faults recorded in all
+    bN        boot number N: the clock measured at its start; pre K kHz: the instruction clock
+              before the clock switch (timed by the LPRC); RCON at the reset, then OSCCON,
+              CLKDIV, OSCTUN after the clock switch (hex); oswen: a clock switch still
+              pending; lock: PLL locked
+    F bN up S the fault in boot N, S seconds after boot (on the system clock); the clock
+              measured; the registers as for a boot line
+
+EXAMPLES
+    $ clk
+    now 15984000Hz last 15984000Hz nominal 16000000Hz +-40%
+    boots 1 resets 0 row 0/5 faults 0
+    b1 15984000Hz pre 3934kHz R0080 O1120 D3000 T0000 lock
+
+    $ clk clear
+    clk: cleared
+
+    $ clk x
+    usage: clk [clear]
+
+ERRORS
+    usage: clk [clear]   a word other than clear, or more words; nothing changed
+
+NOTES
+    A clock off by up to ~17 % never trips (the LPRC alone is +-20 %, the limit 40 %).
+    PERCENT (5..90), RESETS (up to 100) and the start delay (1000 ms, before the clock
+    switch) are the firmware's settings. The guard owns Timer1.
+    The measurement inside a task is skipped (a long flash rewrite is never reset midway).
+
+SEE ALSO
+    top, reboot

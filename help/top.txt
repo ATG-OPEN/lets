@@ -1,0 +1,69 @@
+top - list the tasks, the memory and why the chip last reset
+usage: top
+       top mem
+       top [-d S] [-n N]
+  -d S  full screen, again every S s (1..60, default 1)   -n N  stop after N rounds
+result: 0; -1 usage, no free task slot, out of memory
+
+DESCRIPTION
+Only reads; it shows what the kernel knows (/proc). Bare top prints one screen: a task "top"
+writes the lines, so it shows itself among the tasks, and the shell waits for it.
+top mem prints the heap, the stack, the reset register and the watchdog's tasks.
+With -d or -n it redraws the screen every S seconds until q (or Q) or Ctrl-C, or N rounds; on a
+link (no terminal) any whole line sent stops it too, and runs after it.
+
+OPTIONS
+mem     /proc/mem: heap blocks, stack, reset register, watched tasks
+-d S    seconds between rounds, 1..60 (default 1)
+-n N    rounds, 1..65535, then it ends (default: until q)
+
+OUTPUT
+Line 1  up Dd hh:mm:ss  tasks N  loop T (R/s)  reset REASON
+        loop: the time of one round of all tasks; R rounds a second. REASON: - power-on
+        brown-out "MCLR pin" software watchdog trap; with the watchdog, the task it blamed:
+        "watchdog (hang: shell)", "watchdog (late: link, by: shell)", "trap 2 (in: shell)"
+Line 2  heap U of H B used (P%)  stack PEAK of SIZE B (P%)   (stack: where the port knows it)
+Header   ID NAME            STATE   RAM    LAST     MAX  PERIOD   CPU
+A row   ID: slot 0..99 (the name is what kill takes). NAME: up to 15 characters. STATE: run,
+        sleep or stop. RAM: heap bytes the task owns. LAST: its last call. MAX: its longest
+        call. PERIOD: the time between its last two calls. CPU: LAST / PERIOD in %, 5
+        characters wide (100% shows as "100.0"). Times: 850us, 1.25ms, 125ms, 12.5s.
+top mem:
+        heap H B used U B free F B
+        blocks N/MAX largest free L B
+        stack PEAK of SIZE B          (where the port knows it)
+        reset XXXX                    (the chip's reset register, hex)
+        with the watchdog: "watchdog MS ms, ready tasks MS ms", then one line a task:
+        "  NAME MS ms, alive A ms ago" or "  NAME not watched"
+-d / -n: the screen is cleared (ESC [H ESC [2J), then each round: line 1, line 2,
+        "heap free F B, largest block L B, N blocks; every S s, q to quit", the header, the rows.
+        Each line ends with ESC [K and "\r\n" on a terminal, "\n" on a link.
+
+EXAMPLES
+$ top
+up 57d 22:43:13  tasks 3  loop 1.32ms (757/s)  reset -
+heap 272 of 16384 B used (1%)
+ ID NAME            STATE   RAM    LAST     MAX  PERIOD   CPU
+  0 shell           sleep    0B     8us   177us    10ms  0.0%
+  1 idle            run      0B  1.25ms  3.49ms  1.19ms 100.0
+  2 top             run    120B    53us    57us  1.31ms  5.3%
+$ top mem
+heap 16384 B used 144 B free 16240 B
+blocks 3/32 largest free 16240 B
+reset 0000
+$ top -d 0
+usage: top [mem] | top [-d S] [-n N]   (S 1..60 s, N rounds)
+
+ERRORS
+usage: top [mem] | top [-d S] [-n N]   (S 1..60 s, N rounds)
+                    an unknown argument, or S / N out of range
+no free task slot   the task table is full: stop a task (kill) and try again
+out of memory       no heap for the -d / -n screen
+
+NOTES
+- top mem prints nothing and returns -1 on a board built with VFS_PROC 0 (no /proc).
+- The same lines are files: cat /proc/stat, /proc/meminfo, /proc/mem, /proc/ID (a task's row).
+- Boards built with BIN_TOP 0 have no top and no kill.
+
+SEE ALSO
+kill, uptime, df

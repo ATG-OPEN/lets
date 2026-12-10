@@ -1,0 +1,35 @@
+help - lists the commands; help NAME shows NAME's card
+usage: help [NAME]
+  NAME  a command (ls, /opt/nn: the last part counts)
+result: 0; -1 no such command
+
+DESCRIPTION
+Only reads. Without NAME: one line for each command the board has a help for (its card's
+first line), by name, then a line on how to read more. With NAME: NAME's whole card from
+/user/help/NAME.txt when the board has that file, else the short part built into the firmware.
+`NAME -h` (any command, that one argument) prints the short part too, and the command does not
+run; a command with no help built in runs with -h as it did.
+
+OPTIONS
+NAME    a command's name or path; only the part after the last '/' is used
+
+OUTPUT
+Without NAME: the first lines, then this one line (split here):
+  help NAME: NAME's whole card; NAME -h: its usage. A name in /dev (a pin, a val) is a command
+  too: help pin-node, help val-node
+With NAME: the card's text as it is.
+
+EXAMPLES
+$ help ls
+help: no help for ls (help: the list)
+
+ERRORS
+help: no help for NAME (help: the list)   neither the file nor a built-in help for NAME
+
+NOTES
+- The short parts are a table in flash, made from the cards (help/NAME.txt) in the board's
+  build; a board without the table lists nothing but the last line.
+- Boards built with BIN_HELP 0 have no help; NAME -h still works where the table is.
+
+SEE ALSO
+ls /bin (the commands)

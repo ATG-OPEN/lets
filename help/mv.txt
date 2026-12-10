@@ -1,0 +1,31 @@
+mv - rename or move a file, a RAM file, a node or a directory
+usage: mv FROM TO
+  FROM  what to move   TO  the new path, or a directory to move it into (same name)
+result: 0; -1 bad argument
+
+DESCRIPTION
+Renames FROM to TO, or moves it into directory TO under the same name. Changes state. A file
+stays in its file system: to another one, use cp and rm. On tfs a move over an existing TO is
+one step: the old TO is dropped only after the new entry is written. A RAM file or a node gets
+its new name in the node table. A directory of the tree (not one in a file system) can move.
+
+OPTIONS
+FROM    a file, a RAM file, a node or a directory
+TO      a new name (at most 15 characters for a node or a file), or an existing directory
+
+EXAMPLES
+$ mv /tmp/f /tmp/g
+$ ls /tmp
+g
+$ mv /mnt/ee/f /tmp/f
+bad argument
+
+ERRORS
+bad argument    not two arguments; FROM not found; TO on another file system; TO is open, taken
+                (a node or a device of that name), or too long; FROM is a standard stream
+
+NOTES
+- Boards built with BIN_FILES 0 have no mv, cp, df, mount, umount and touch.
+
+SEE ALSO
+cp, rm, ls

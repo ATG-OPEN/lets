@@ -1,0 +1,28 @@
+touch - make an empty file, or a RAM file outside a file system
+usage: touch FILE
+result: 0; -1 bad argument, open failed
+
+DESCRIPTION
+Makes FILE empty when it is not there; a FILE that is there stays as it is (its time is not
+changed: there are no file times). In a mounted file system it is a file; anywhere else (/tmp
+with nothing mounted, the working directory) it is a RAM file, lost at a reset.
+
+OPTIONS
+FILE    a path or a name in the working directory
+
+EXAMPLES
+$ touch /tmp/t
+$ ls -l /tmp/t
+-rw-      0 t
+
+ERRORS
+bad argument    not one argument
+open failed     it cannot be made: the file system is full or holds one file only (/boot on a
+                small memory), no free node for a RAM file, or the name is too long
+
+NOTES
+- Changes state: makes a file.
+- Boards built with BIN_FILES 0 have no touch; `echo > FILE` makes one (holding a newline).
+
+SEE ALSO
+rm, ls, echo

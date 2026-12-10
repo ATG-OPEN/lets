@@ -1,0 +1,126 @@
+pin - make a pin a named I/O node, or list them
+usage: pin NAME PIN in [pu|pd] | out [0|1] [od] | adc [K [OFFSET]]
+       pin NAME PIN rms [MS [K]] | pwm HZ | bus N [VALUE] [od]
+       pin
+  NAME  /dev/NAME, 1-11 chars   PIN  RE0, rb10   (no words: the list)
+result: 0; -1 refused: pin NAME: WHY
+
+DESCRIPTION
+    Sets up one pin of the MCU (direction, pull, open drain, ADC, PWM) and makes the node
+    NAME (/dev/NAME), a pin node: read and written as one float in physical units (0/1,
+    volts, duty 0..1). One firmware image serves several boards: each board's startup script
+    (/boot/rc) makes its own points with `pin` lines.
+    It switches the pin at once (an output drives its first value, 0 when not given); the
+    latch is set before the direction, so an output never shows a value it was not given.
+    Use the node: typed as a command (`NAME -i -s`, see `help pin-node`), from ArgScript
+    (`put NAME 1`, `get v NAME`), or from C with read()/write() of a float.
+    A point stays until the next reset: there is no way to remove or change one.
+    Only pins the board lets scripts use are accepted (its pin table), each by one point;
+    pins a driver holds (e.g. SPI1's) are refused.
+
+OPTIONS
+    NAME          1..11 characters, not starting with '-'; not the name of another point
+    PIN           R, port letter A..G (more on a board built with more ports), bit 0..15;
+                  any case: RE0, rb10
+    in [pu|pd]    digital input; pu weak pull-up, pd weak pull-down. Value: the pin's level,
+                  0 or 1. Read only.
+    out [0|1] [od]
+                  digital output, first value 0 or 1 (0 when left out); od open drain.
+                  Value: the latch, 0 or 1. Write: a value whose whole part is > 0 sets it
+                  (1, 2.5), anything else clears it (0, 0.9, -1).
+    adc [K [OFFSET]]
+                  analog input (the pin must be analog). Value: (volts - OFFSET) x K, volts
+                  as the mean over 64 ms of 12-bit samples (0..vref, 3.3 V). K default 1
+                  (K 0 refused), OFFSET default 0. 0 until the first 64 ms are done. Read only.
+    rms [MS [K]]  AC input: the RMS about the mean over a window of MS ms (20..2000,
+                  default 200), in volts x K (default 1). Read only.
+    pwm HZ        PWM output on a remappable (RPn) pin, HZ 125..100000, edge-aligned, duty
+                  0 at the start. Value: the duty 0..1 (write 0.25: 25 %; <= 0 off, >= 1 on),
+                  in steps of 1/1000. At most 2 PWM points (OC1, OC2).
+    bus N [VALUE] [od]
+                  N pins (1..16) from PIN up on one port as one output: value 0..2^N-1,
+                  written in one latch write (all pins change together); VALUE the first
+                  value (0 when left out), od open drain. A write is cut to N bits (< 0: 0).
+    (none)        the list (OUTPUT)
+    -h, -help     prints the usage line, result 0; any other word starting with '-'
+                  prints it too, result -1:
+                  pin NAME PIN in [pu|pd] | out [0|1] [od] | adc [K [OFF]] | rms [MS [K]] |
+                  pwm HZ | bus N [V] [od]; pin      (one line)
+
+OUTPUT
+    The list, one point a line:
+        NAME            PIN   MODE DETAILS = VALUE
+    NAME left-aligned in 15 places, PIN (RE0) in 5, MODE in 3, then by mode:
+        in   [pu|pd]                    out  0|1 [od] (the first value given)
+        adc  ANn k K off OFFSET         rms  ANn MS ms k K
+        pwm  OCu RPn HZ Hz              bus  N pins [od]
+    then " = " and the value read now (%g: up to 6 digits). ANn is the ADC channel, OCu the
+    PWM unit, RPn the remappable pin number.
+    Making a point prints nothing when it succeeds.
+
+EXAMPLES
+    $ pin led1 RE0 out 1
+    $ pin vin RB5 adc 11
+    $ pin cur RB10 rms 100 30
+    $ pin fan RB6 pwm 1000
+    $ pin pe RE2 bus 3 5
+    $ pin in1 RB2 in pu
+    Then led1 was written 0, fan 0.25 and pe 2 (put led1 0 ...), and the list shows:
+    $ pin
+    led1            RE0   out 1 = 0
+    vin             RB5   adc AN5 k 11 off 0 = 18.1544
+    cur             RB10  rms AN10 100 ms k 30 = 17.0953
+    fan             RB6   pwm OC1 RP6 1000 Hz = 0.25
+    pe              RE2   bus 3 pins = 2
+    in1             RB2   in  pu = 1
+
+    $ pin led1 RE1 out
+    pin led1: name in use
+    $ pin x RE0 in
+    pin x: pin taken by another point
+    $ pin x RD9 out
+    pin x: pin not free on this board
+
+    A startup script's lines (a chip select for SPI, then the bus node told to use it):
+    pin cs3 RB14 out 1
+    spi1 -c cs3 -s 1000000 -m 0
+
+ERRORS
+    Each is "pin NAME: WHY"; nothing is made:
+    usage: pin NAME PIN in|out|adc|rms|pwm|bus [ARGS]
+                                  fewer than 3 words, or an unknown mode
+    bad name (1-11 characters)    NAME too long, empty or starting with '-'
+    name in use                   another point has NAME
+    bad pin (e.g. RE0)            PIN is not R + port letter + 0..15
+    pin not free on this board    the board does not give PIN to scripts
+    pin taken by another point    another point or a driver (SPI) has PIN
+    in: pu or pd / in: pu or pd, not both
+    out: 0, 1 or od
+    not an analog pin             adc/rms on a pin without an ADC input
+    adc: [K [OFFSET]]             K or OFFSET not a number, or more words
+    rms: [MS (20-2000) [K]]       MS out of range, not a number, or more words
+    K 0                           adc/rms with K = 0
+    pwm: HZ (125-100000)
+    pwm: not a remappable (RPn) pin
+    pwm: no OC unit left          both PWM units are in use
+    bus: N (1-16 pins from PIN, one port)
+                                  N not whole, out of 1..16, or past bit 15 of the port
+    bus: N [VALUE (0..2^N-1)] [od]
+    bus: a pin not free on this board / bus: a pin taken by another point
+    no room for more points (PIN_MAX)
+                                  16 points made already (PIN_MAX of the build)
+    the port can't set it up      the MCU refused: e.g. pwm HZ below FCY/65536 (the period
+                                  does not fit 16 bits); the pin is released again
+    no node (LETS_STORAGE nodes in main.c?)
+                                  no free node slot (or a node NAME exists already)
+
+NOTES
+    SAFETY: `pin ... out 1`, `bus`, `pwm` drive the pin at once: on a carrier board a pin
+    can switch a power channel. Check what the pin drives before writing it.
+    Analog points are sampled in the background (a 250 us tick; with N analog points each
+    is sampled every N x 250 us); a read never waits.
+    The output value read back is the latch, not the pin's level (od with a load may differ).
+    PIC24FJ GA606/GB606 family only (port/pic24/pin.c); the pin table is the board's.
+
+SEE ALSO
+    pin-node, argscript, spi1, top

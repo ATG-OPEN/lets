@@ -1,0 +1,27 @@
+cd - change the working directory
+usage: cd [DIR]
+  DIR  a path (/tmp, .., ~/logs); none: the home, /home (/ when there is none)
+result: 0; -1 not found, bad argument
+
+DESCRIPTION
+Changes the working directory of the shell it is typed into. Changes no file. Each task has its
+own working directory, and a task a command starts inherits it. The prompt shows it: "/tmp$ ",
+and "~$ " in the home.
+
+OPTIONS
+DIR     a directory or a mount point: absolute (/mnt/ee), relative (logs, ..), or with ~ for
+        the home (~/x). No DIR: the home, /home; on a board without /home, the root /.
+
+EXAMPLES
+$ cd /mnt/ee
+/mnt/ee$ pwd
+/mnt/ee
+$ cd /nothing
+not found
+
+ERRORS
+not found      DIR does not exist or is not a directory
+bad argument   more than one argument
+
+SEE ALSO
+pwd, ls, mkdir

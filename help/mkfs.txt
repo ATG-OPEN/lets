@@ -1,0 +1,38 @@
+mkfs - format a block device with tfs: every file on it is lost
+usage: mkfs DEVICE [BLOCK [ENTRIES]]
+  BLOCK  block size, bytes: 16..4096, a power of 2   ENTRIES  most files, 1..255
+result: 0; -1 usage, bad argument, mounted
+
+DESCRIPTION
+Writes an empty tfs file system on block device DEVICE. Changes state: all files on it are
+gone. Refused while DEVICE is mounted (umount first). Mount it afterwards with mount.
+
+OPTIONS
+DEVICE    a block device: a bare name (ee0) or a path (/dev/ee0); ls -l /dev shows them as b
+BLOCK     bytes a block; 0 or none: by the device size: 32 below 2 KiB, 64 below 16 KiB,
+          else 128; 4096 (an erase sector) on a flash of 64 KiB and more. A multiple of the
+          EEPROM page size suits big files, a smaller one many small files.
+ENTRIES   the most files it can hold; 0 or none: one for each 256 bytes, 4..32
+
+EXAMPLES
+$ mkfs ee0 256 32
+$ mkfs ee0
+mounted
+$ mkfs ram1 64 300
+bad argument
+$ mkfs
+usage: mkfs dev [block] [entries]
+
+ERRORS
+usage: mkfs dev [block] [entries]   no DEVICE, or more than three arguments
+bad argument   DEVICE is not a block device; BLOCK or ENTRIES out of range; the device is too
+               small for them
+mounted        DEVICE is mounted: umount it first
+
+NOTES
+- BLOCK and ENTRIES are read as numbers: a word that is not one counts as 0 (the default).
+- mount -f formats with these defaults too, but only a device it cannot mount.
+- Boards built with VFS_NO_TFS have no mkfs and no crc.
+
+SEE ALSO
+mount, umount, df

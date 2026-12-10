@@ -1,0 +1,22 @@
+logout - lock this shell again: its next line must be the password
+usage: logout
+result: 0; -1 usage
+
+DESCRIPTION
+Locks the shell it is typed into: it runs nothing until the password is given on its input.
+The commands after it on the same line (`logout; ls`) do not run. Other shells stay as they
+are. Run from a script (not typed into a shell), it does nothing.
+On a program link, a line `logout` also ends a task the shell is waiting for (top -d).
+
+EXAMPLES
+$ logout x
+usage: logout
+
+ERRORS
+usage: logout   any argument
+
+NOTES
+- Boards built with SHELL_NO_PASSWORD have no logout and no passwd.
+
+SEE ALSO
+passwd, shell, std

@@ -193,9 +193,36 @@ int pin_node_execute(void *args, int argc, char *argv[])
 	if (args == NULL)
 		return -1;
 
-	if (argc < 2) {
-		printf("bad argument\n");
-		return -1;
+	/* NAME: its value; NAME VALUE: writes it (as a val node; -i -s and -o 1 0 VALUE still work) */
+	if (argc == 1 || (argc == 2 && argv[1][0] != '-') || (argc == 2 && argv[1][1] >= '0' && argv[1][1] <= '9')) {
+		float value;
+		char *end = NULL;
+
+		if (argc == 2) {
+			value = args_float(argv[1], &end);
+
+			if (end == argv[1] || *end != '\0') {
+				printf("bad argument\n");
+				return -1;
+			}
+
+			if (pin_node_write(args, &value, sizeof value) < 0) {
+				printf("write error\n");
+				return -1;
+			}
+		}
+
+		if (pin_node_read(args, &value, sizeof value) <= 0) {
+			if (argc == 2) {
+				return 0; /* an output that cannot be read back */
+			}
+			printf("read error\n");
+			return -1;
+		}
+
+		printf("%s %.2f\n", argv[0], (double)value);
+
+		return 0;
 	}
 
 	pin_t *g = args;

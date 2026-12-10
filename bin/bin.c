@@ -783,6 +783,7 @@ static void bin_prompt(void)
  *                and the rest of kernel/clock.c stay for programs)
  *   BIN_TOP 0    no `top` and `kill` (bin/top.c, bin/kill.c and, if nothing else uses it, lines.c)
  *   BIN_FILES 0  no `cp`, `mv`, `df`, `mount`, `umount`, `touch` (cat, ls, rm, mkdir, cd stay)
+ *   BIN_HELP 0   no `help` (NAME -h still prints the short help when the board has a table)
  */
 #ifndef BIN_DATE
 #define BIN_DATE 1
@@ -793,6 +794,11 @@ static void bin_prompt(void)
 #ifndef BIN_FILES
 #define BIN_FILES 1
 #endif
+#ifndef BIN_HELP
+#define BIN_HELP 1
+#endif
+
+int bin_help(void *args, int argc, char *argv[]); /* help.c */
 
 const vfs_command_t vfs_commands[] = {
 	{"cat", bin_cat},	{"cd", bin_cd},
@@ -808,6 +814,9 @@ const vfs_command_t vfs_commands[] = {
 	{"touch", bin_touch},	{"umount", bin_umount},
 #endif
 	{"echo", bin_echo},	{"ls", bin_ls},
+#if BIN_HELP
+	{"help", bin_help},
+#endif
 	{"mkdir", bin_mkdir},
 #ifndef SHELL_NO_PASSWORD
 	{"passwd", shell_passwd},	{"logout", shell_logout},

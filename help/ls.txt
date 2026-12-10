@@ -1,0 +1,53 @@
+ls - list a directory, or show one file
+usage: ls [-a] [-l] [-p|-F] [PATH]
+  -a  names starting with '.' too   -l  type, rights, size   -p, -F  '/' after a directory
+result: the number of entries shown (1 for a file); -1 not found, bad argument
+
+DESCRIPTION
+Only reads. Lists the entries of directory PATH (default: the working directory), or shows one
+file or node. /bin is always listed whole (the commands). Options combine (-la).
+
+OPTIONS
+-a      also hidden names (starting with '.')
+-l      one line an entry: type, rights, size, name
+-p, -F  a '/' after each directory name
+PATH    a directory, a file or a node; only one (the last one given counts)
+
+OUTPUT
+Without -l: all names on one line, two blanks between them; an empty directory prints nothing.
+With -l, and always for a file: "TRWX SIZE NAME", SIZE in bytes, 6 wide:
+  T  d directory, - file / RAM file / command, c device, b block device
+  R W X  r, w, x when it can be read, written, run; else -
+Directories and devices show size 0.
+
+EXAMPLES
+$ ls /
+bin  dev  opt  tmp  mnt  proc
+$ ls -p /
+bin/  dev/  opt/  tmp/  mnt/  proc/
+$ ls -l /dev
+crw-      0 null
+crw-      0 tty
+brw-      0 ee0
+brw-      0 ram1
+crw-      0 date
+$ ls -l /mnt/ee
+-rw-      3 f
+$ ls nothing
+not found
+$ ls -z
+bad argument
+
+ERRORS
+not found       PATH does not exist
+bad argument    an unknown option letter
+out of memory   no heap to list a directory now; try again
+no free task slot   the stream was full and no task was free to write the rest
+
+NOTES
+- The result is a count, not 0 as on Linux.
+- A long list goes out a piece at a time; when the stream is full a task "ls" writes the rest
+  and the shell waits for it.
+
+SEE ALSO
+cd, cat, df, rm, mkdir

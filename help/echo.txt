@@ -1,0 +1,31 @@
+echo - print the words, one blank between them, and a newline
+usage: echo [WORD]...
+  WORD  text; "a  b" in double quotes is one word, blanks kept
+result: 0; -1 the output failed
+
+DESCRIPTION
+Prints its words. Only writes to stdout; with `>` or `>>` (done by the shell, echo never sees
+them) it writes a file or a node: `echo hi > f` replaces f, `echo hi >> f` appends.
+
+OUTPUT
+The words with one blank between them, then a newline. Several blanks between words count as
+one; no words: an empty line.
+
+EXAMPLES
+$ echo a b   c
+a b c
+$ echo hello  world > f
+$ echo again >> f
+$ cat f
+hello world
+again
+$ echo one; echo two
+one
+two
+
+NOTES
+- No options: -n and -e are printed as words.
+- A command line is at most 127 characters and 16 words, the command's name included.
+
+SEE ALSO
+cat

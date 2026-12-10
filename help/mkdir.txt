@@ -1,0 +1,24 @@
+mkdir - make a directory in the tree (not inside a mounted file system)
+usage: mkdir DIR
+result: 0; -1 bad argument
+
+DESCRIPTION
+Makes an empty directory DIR. Changes state. Directories live in a small table of the tree
+(with the mount points); tfs, the file system on the memories, has no directories, so mkdir
+inside a mount (/mnt/ee/x) is refused. A new directory is lost at a reset.
+
+OPTIONS
+DIR     a path whose parent exists; the name at most 11 characters
+
+EXAMPLES
+$ mkdir /opt/empty
+$ ls /opt/empty
+$ mkdir /mnt/ee/d
+bad argument
+
+ERRORS
+bad argument    not one argument; DIR is there already; the parent is missing or a mounted
+                file system; the name is too long; the directory table is full
+
+SEE ALSO
+rm, cd, ls, mount

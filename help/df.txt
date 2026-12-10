@@ -1,0 +1,26 @@
+df - list the mounted file systems: size, used and free bytes
+usage: df
+result: the table; the number of file systems listed (0 none)
+
+DESCRIPTION
+Only reads. One line for each mounted file system, from /proc/mounts. /proc itself is not
+listed. Arguments are ignored. `mount` with no arguments prints the same.
+
+OUTPUT
+Device     Type       Size      Used     Avail  Mounted on
+DEVICE     TYPE  SIZE USED AVAIL  DIR
+DEVICE: the block device it is on (ee0). TYPE: tfs, one, ... SIZE, USED, AVAIL: bytes of file
+data (the file system's own tables are not in SIZE). A type that cannot tell shows "-" in them.
+
+EXAMPLES
+$ df
+Device     Type       Size      Used     Avail  Mounted on
+ram1       tfs        6912         0      6912  /tmp
+ee0        tfs       31232       128     31104  /mnt/ee
+
+NOTES
+- The result is a count, not 0 as on Linux.
+- Boards built with BIN_FILES 0 have no df; cat /proc/mounts gives "DEVICE DIR TYPE" lines.
+
+SEE ALSO
+mount, umount, mkfs, ls

@@ -1,0 +1,39 @@
+passwd - set the password every shell asks for
+usage: passwd WORD
+       passwd -
+  WORD  the new password (not empty, not starting with '-')   -  the built-in default again
+result: 0; -1 usage
+
+DESCRIPTION
+Sets the one password of all the board's shells. Changes state, in RAM only: after a reset the
+built-in default, 123456, holds again until passwd runs, so put `passwd WORD` in the startup
+script (/boot/rc). The password cannot be switched off.
+A shell asks for it once per input stream (a tty: once after power-up), again when its input
+moves (std) or a new peer is on it (a packet port), and after logout. A shell that has already
+taken the password stays open.
+
+OPTIONS
+WORD    any word that does not start with '-'; quote it when it has blanks
+-       back to the built-in default, 123456 (known to everyone)
+
+OUTPUT
+Nothing. A wrong password typed at a shell runs nothing, drops the rest of what was read and
+makes that shell read nothing for 2 s.
+
+EXAMPLES
+$ passwd pw123
+$ passwd
+usage: passwd WORD | passwd -   (WORD not starting with '-'; - the default again)
+
+ERRORS
+usage: passwd WORD | passwd -   (WORD not starting with '-'; - the default again)
+        no WORD, more than one, an empty one, or one starting with '-'; nothing changed
+
+NOTES
+- Only a 32-bit hash of WORD is kept, not the word.
+- A terminal shows "Password: " and does not echo; a program link gets "Password:" after each
+  line it sends while locked, and the prompt when the word is taken.
+- Boards built with SHELL_NO_PASSWORD have no passwd, no logout and no password.
+
+SEE ALSO
+logout, shell, std

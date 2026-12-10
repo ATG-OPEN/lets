@@ -1,0 +1,37 @@
+shell - start another shell on streams of its own
+usage: shell [-t] < IN > OUT
+  -t  a terminal for a person (echo, line editing); without: for a program
+result: 0 started; -1 usage, out of memory, this input has its shell
+
+DESCRIPTION
+Starts a task "shell" that reads command lines from IN and writes to OUT (the `<` and `>`
+are needed). It runs until `kill shell`, or until its input says the other end is gone. It
+asks for the password before it runs anything. The command returns at once.
+Without -t: for a program: whole lines in, no echo, the prompt after each command.
+With -t: for a person: echo, Backspace, Ctrl-U, Ctrl-C, Up / Down, Tab; lines end "\r\n".
+
+OPTIONS
+-t      a terminal for a person
+< IN    the node or file it reads (ttyS1, /dev/sh)
+> OUT   where it writes; usually the same node
+
+EXAMPLES
+$ shell -t < ttyS1 > ttyS1
+$ shell
+usage: shell [-t] < in > out
+
+ERRORS
+usage: shell [-t] < in > out
+        no `<` redirection, or an argument other than -t
+shell: this input has its shell (shell [-t] < OTHER > OTHER)
+        IN is the input of the shell this was typed into: it would be a second reader of it
+out of memory
+        no heap for it (about 210 B, and 256 B more for a terminal's history) or no task slot
+
+NOTES
+- The first shell on a board with no console takes over the console shell's memory.
+- `kill shell` stops the shell with the lowest ID in top, which may be the console's own.
+- Boards built with VFS_NO_REDIRECT have no shell command and no `<`, `>`.
+
+SEE ALSO
+std, kill, passwd, logout

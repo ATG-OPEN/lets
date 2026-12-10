@@ -1,0 +1,33 @@
+crc - a file's size and CRC-32, checked against the CRC stored with it
+usage: crc FILE
+  FILE  a file of a mounted file system (not a RAM file, not a device)
+result: "SIZE CRC [ok|BAD]"; 0 ok or no stored CRC; -1 BAD, bad argument, open failed
+
+DESCRIPTION
+Only reads. Reads FILE to its end and computes its CRC-32 (zlib / IEEE). tfs stores a file's
+CRC when the file was written from start to end in order (a firmware image, a cp); crc compares
+the two. A file written any other way has no stored CRC.
+
+OUTPUT
+"SIZE CRC" and then " ok", " BAD" or nothing:
+  SIZE  the file's size, bytes, decimal
+  CRC   the CRC-32 of its bytes, 8 upper-case hex digits
+  ok    it equals the stored CRC; BAD: it does not (the file is damaged); nothing: none stored
+
+EXAMPLES
+$ crc f
+18 FC1CB432 ok
+$ cp f /tmp
+$ crc /tmp/f
+18 FC1CB432 ok
+
+ERRORS
+bad argument    not one argument, or FILE is not a file of a mounted file system
+open failed     FILE could not be read to its end (no heap, a read error)
+(no message)    -1 after a line ending " BAD"
+
+NOTES
+- Boards built with VFS_NO_TFS have no crc and no mkfs.
+
+SEE ALSO
+cp, cat, ls, df

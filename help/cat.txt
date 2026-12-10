@@ -1,0 +1,49 @@
+cat - print a file to its end, one read of a device, or stdin
+usage: cat [-x] FILE
+       cat [-x] < FILE
+  -x  each byte as two hex digits and a blank   FILE  a path or a bare node name (ttyS1)
+result: the bytes read (0 empty); -1 usage, open failed, out of memory
+
+DESCRIPTION
+Only reads. A file of a file system or a RAM file is printed to its end. A device or a port
+(a node with no end) gets one read of at most 256 bytes: one message of a packet port. A file
+that says its size is 0 (a DRN port) is read until a read gives nothing. With no FILE it reads
+stdin, which must then be redirected with `<`.
+A long file goes out a piece at a time; when the output stream is full, a task "cat" writes the
+rest and the shell waits for it (Ctrl-C stops it).
+
+OPTIONS
+-x      print each byte as "XX " (two upper-case hex digits and a blank), all on one line
+FILE    a path (/mnt/ee/rc, ../f), or a bare node name, found from any directory (ttyS1)
+
+OUTPUT
+The bytes as they are. When they do not end in a newline, one is added.
+With -x: "XX XX ... XX " and a newline.
+
+EXAMPLES
+$ echo hello  world > f
+$ echo again >> f
+$ cat f
+hello world
+again
+$ cat -x f
+68 65 6C 6C 6F 20 77 6F 72 6C 64 0A 61 67 61 69 6E 0A 
+$ cat /proc/stat
+up 57d 22:43:15  tasks 2  loop 1.25ms (794/s)  reset -
+$ cat nothing
+open failed
+$ cat
+usage: cat [-x] file
+
+ERRORS
+usage: cat [-x] file   wrong arguments, or no FILE and stdin is not redirected
+open failed            no such file or node, or it cannot be read
+out of memory          no heap for the buffer (256 bytes); try again later
+no free task slot      the stream was full and no task was free to write the rest
+
+NOTES
+- The result is a count, not 0 as on Linux: `cat f` above returns 18.
+- A device is read once: a sensor or a tty gives what it holds now, at most 256 bytes.
+
+SEE ALSO
+ls, echo, crc, cp

@@ -102,6 +102,17 @@ typedef struct {
 extern const vfs_command_t vfs_commands[];     /**< The built-in commands: the programs' table (bin/bin.c). */
 extern const unsigned int vfs_commands_count;  /**< How many. */
 
+/** A command's short help (docs/help-cards.md): NAME -h prints text, `help` lists its first line.
+    In flash: the board's table, made by tools/helpgen.py from the help cards (bin/help.c). */
+typedef struct {
+	const char *name;
+	const char *text;
+} vfs_help_t;
+
+extern const vfs_help_t vfs_help[];            /**< The short helps (empty without a table). */
+extern const unsigned int vfs_help_count;      /**< How many. */
+int vfs_help_short(const char *name);           /**< Prints NAME's short help: 1, or 0 none. */
+
 /** @brief Returns the node table (vfs_nodes_max entries). */
 vfs_node_t *vfs_nodes_get(void);
 
