@@ -16,6 +16,10 @@
  */
 
 #include "../vfs/vfs.h"
+#include "lines.h"
+
+#include <stdbool.h>
+#include <stdint.h>
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -58,89 +62,255 @@ static const vfs_help_t *help_find(const char *name)
 }
 
 /*
- * The cards from VFS_HELP_FILE (tools/helpgen.py --cards; one file, as a flat file system like the
- * DiRo6's /user has no directories): each card is the lines after a line "\fNAME".
- *   HELP_WHOLE  NAME's card            HELP_SHORT  NAME's card up to its first empty line
- *   HELP_LIST   every card's first line (name NULL): `help` on a board without a table in flash
- * 0, or -1 when the board has no such file or no card NAME in it.
+ * The output goes through lines_t (bin/lines.c): a piece at a time, never lost on a stream that
+ * takes only a few packets at once (netsh over DRN), the other tasks running in between.
+ *
+ * The cards' file VFS_HELP_FILE (tools/helpgen.py --cards; one file, as a flat file system like
+ * the DiRo6's /user has no directories): each card is the lines after a line "\fNAME".
  */
-enum { HELP_WHOLE, HELP_SHORT, HELP_LIST };
+enum { H_TEXT, H_LIST, H_WHOLE, H_SHORT, H_FILE_LIST, H_FOOT, H_END };
 
-static int help_scan(const char *name, int mode)
+#define HELP_SCAN 1024u /* bytes of the file looked at in one piece's turn at most */
+
+static const char help_foot[] = "help NAME: NAME's whole card; NAME -h: its usage. A name in /dev "
+				"(a pin, a val) is a command too: help pin-node, help val-node\n";
+
+typedef struct {
+	lines_t lines; /* first */
+	const char *text; /* H_TEXT */
+	uint32_t at;      /* H_TEXT, H_FOOT: of the text; the file modes: of the file */
+	uint16_t i;       /* H_LIST: the table's entry */
+	uint8_t mode;
+	uint8_t state; /* the file: 0 a line's start, 1 in a line, 2 in a "\f" line */
+	uint8_t printing;
+} help_t;
+
+static unsigned int help_text(const char *t, uint32_t *at, char *piece, unsigned int max)
+{
+	unsigned int n = 0;
+
+	while (t[*at] != '\0' && n < max) {
+		char c = t[(*at)++];
+
+		piece[n++] = c;
+
+		if (c == '\n') {
+			break;
+		}
+	}
+
+	return n;
+}
+
+static unsigned int help_file(help_t *h, char *piece, unsigned int max)
 {
 	char in[32];
-	char out[32];
-	char head[VFS_NODE_NAME_MAX + 2];
-	unsigned int hn = 0, on = 0;
-	int fd, n;
-	int state = 0; /* 0 a line's start, 1 in a line, 2 in a "\f" line */
-	int printing = 0, done = 0, any = 0;
+	unsigned int n = 0, scanned = 0;
+	int fd = open(VFS_HELP_FILE, O_RDONLY, 0);
+	int got;
 
-	fd = open(VFS_HELP_FILE, O_RDONLY, 0);
+	if (fd < 0 || lseek(fd, (off_t)h->at, SEEK_SET) != (off_t)h->at) {
+		if (fd >= 0) {
+			close(fd);
+		}
+
+		h->mode = (h->mode == H_FILE_LIST) ? H_FOOT : H_END;
+		h->at = 0;
+		return 0;
+	}
+
+	while (n < max && (got = read(fd, in, sizeof(in))) > 0) {
+		int i;
+
+		for (i = 0; i < got && n < max; i++) {
+			char c = in[i];
+			bool start = (h->state == 0);
+
+			if (h->mode == H_FILE_LIST) {
+				if (start && c == '\f') {
+					h->state = 2;
+				} else if (h->state == 2) {
+					h->state = (c == '\n') ? 0 : 2;
+					h->printing = (c == '\n');
+				} else {
+					h->state = (c == '\n') ? 0 : 1;
+
+					if (h->printing) {
+						piece[n++] = c;
+						h->printing = (c != '\n');
+
+						if (c == '\n') {
+							i++;
+							break;
+						}
+					}
+				}
+
+				continue;
+			}
+
+			/* the card: up to the next card, or (H_SHORT) its first empty line */
+			if ((start && c == '\f') || (h->mode == H_SHORT && start && c == '\n')) {
+				h->mode = H_END;
+				break;
+			}
+
+			piece[n++] = c;
+			h->state = (c == '\n') ? 0 : 1;
+
+			if (c == '\n') {
+				i++;
+				break;
+			}
+		}
+
+		h->at += (uint32_t)i;
+		scanned += (unsigned int)i;
+
+		if (h->mode == H_END || (n > 0 && piece[n - 1] == '\n') || (n == 0 && scanned >= HELP_SCAN)) {
+			break;
+		}
+	}
+
+	if (got <= 0 && n == 0 && h->mode != H_END && scanned < HELP_SCAN) {
+		h->mode = (h->mode == H_FILE_LIST) ? H_FOOT : H_END; /* the file's end */
+		h->at = 0;
+	}
+
+	close(fd);
+
+	return (n == 0 && h->mode != H_END && h->mode != H_FOOT) ? LINES_LATER : n;
+}
+
+static unsigned int help_next(lines_t *l, char *piece, unsigned int max)
+{
+	help_t *h = (help_t *)l;
+	unsigned int n;
+
+	for (;;) {
+		switch (h->mode) {
+		case H_TEXT:
+			n = help_text(h->text, &h->at, piece, max);
+
+			if (n == 0) {
+				h->mode = H_END;
+			}
+
+			return n;
+
+		case H_LIST: {
+			unsigned int count;
+			const vfs_help_t *help = vfs_help_table(&count);
+
+			if (h->i < count) {
+				const char *t = help[h->i++].text;
+				const char *end = strchr(t, '\n');
+
+				n = end ? (unsigned int)(end - t) : (unsigned int)strlen(t);
+				n = (n < max) ? n : max - 1u;
+				memcpy(piece, t, n);
+				piece[n++] = '\n';
+				return n;
+			}
+
+			h->mode = H_FOOT;
+			h->at = 0;
+			break;
+		}
+
+		case H_WHOLE:
+		case H_SHORT:
+		case H_FILE_LIST:
+			n = help_file(h, piece, max);
+
+			if (n > 0 || h->mode != H_FOOT) {
+				return (h->mode == H_END && n == 0) ? 0 : n;
+			}
+
+			break; /* H_FOOT */
+
+		case H_FOOT:
+			n = help_text(help_foot, &h->at, piece, max);
+
+			if (n == 0) {
+				h->mode = H_END;
+			}
+
+			return n;
+
+		default:
+			return 0;
+		}
+	}
+}
+
+static int help_start(uint8_t mode, const char *text, uint32_t at)
+{
+	help_t *h = lines_alloc(sizeof(help_t), help_next);
+
+	if (h == NULL) {
+		return -1;
+	}
+
+	h->mode = mode;
+	h->text = text;
+	h->at = at;
+
+	return lines_run("help", &h->lines);
+}
+
+/* where NAME's card starts in the file (after its "\fNAME" line), or -1 */
+static long help_card_at(const char *name)
+{
+	char in[32];
+	char head[VFS_NODE_NAME_MAX + 2];
+	unsigned int hn = 0;
+	int state = 0;
+	long at = 0;
+	int fd = open(VFS_HELP_FILE, O_RDONLY, 0);
+	int got;
 
 	if (fd < 0) {
 		return -1;
 	}
 
-	while (!done && (n = read(fd, in, sizeof(in))) > 0) {
-		for (int i = 0; i < n && !done; i++) {
+	while ((got = read(fd, in, sizeof(in))) > 0) {
+		for (int i = 0; i < got; i++) {
 			char c = in[i];
 
-			if (state == 0 && c == '\f') {
-				if (printing && mode != HELP_LIST) {
-					done = 1; /* the next card */
-					break;
-				}
-
-				printing = 0;
-				state = 2;
-				hn = 0;
-				continue;
-			}
+			at++;
 
 			if (state == 2) {
-				if (c == '\n') {
-					head[hn < sizeof(head) ? hn : sizeof(head) - 1] = '\0';
-					printing = (mode == HELP_LIST) ||
-						   (hn < sizeof(head) && strcmp(head, name) == 0);
-					any |= printing;
-					state = 0;
-				} else if (hn < sizeof(head)) {
-					head[hn++] = c;
+				if (c != '\n') {
+					head[hn < sizeof(head) ? hn++ : hn] = c;
+					continue;
 				}
 
+				if (hn < sizeof(head)) {
+					head[hn] = '\0';
+
+					if (strcmp(head, name) == 0) {
+						close(fd);
+						return at;
+					}
+				}
+
+				state = 0;
 				continue;
 			}
 
-			if (printing && mode == HELP_SHORT && state == 0 && c == '\n') {
-				done = 1; /* the empty line after the short part */
-				break;
-			}
-
-			state = (c == '\n') ? 0 : 1;
-
-			if (printing) {
-				out[on++] = c;
-
-				if (on == sizeof(out)) {
-					printf("%.*s", (int)on, out);
-					on = 0;
-				}
-
-				if (mode == HELP_LIST && c == '\n') {
-					printing = 0; /* the first line only */
-				}
+			if (state == 0 && c == '\f') {
+				state = 2;
+				hn = 0;
+			} else {
+				state = (c == '\n') ? 0 : 1;
 			}
 		}
 	}
 
-	if (on > 0) {
-		printf("%.*s", (int)on, out);
-	}
-
 	close(fd);
 
-	return any ? 0 : -1;
+	return -1;
 }
 
 /* NAME -h (vfs/posix.c): 1 printed (the table's short part, else the file's), 0 no help for NAME
@@ -148,13 +318,22 @@ static int help_scan(const char *name, int mode)
 int vfs_help_short(const char *name)
 {
 	const vfs_help_t *h = help_find(name);
+	long at;
 
 	if (h != NULL) {
-		printf("%s", h->text);
+		help_start(H_TEXT, h->text, 0);
 		return 1;
 	}
 
-	return help_scan(help_base(name), HELP_SHORT) == 0;
+	at = help_card_at(help_base(name));
+
+	if (at < 0) {
+		return 0;
+	}
+
+	help_start(H_SHORT, NULL, (uint32_t)at);
+
+	return 1;
 }
 
 int bin_help(void *args, int argc, char *argv[])
@@ -163,26 +342,33 @@ int bin_help(void *args, int argc, char *argv[])
 
 	if (argc == 1) {
 		unsigned int count;
-		const vfs_help_t *help = vfs_help_table(&count);
+		int fd;
 
-		for (unsigned int i = 0; i < count; i++) {
-			const char *t = help[i].text;
-			const char *end = strchr(t, '\n');
+		vfs_help_table(&count);
 
-			printf("%.*s\n", (int)(end ? end - t : (int)strlen(t)), t);
+		if (count > 0) {
+			return help_start(H_LIST, NULL, 0) < 0 ? -1 : 0;
 		}
 
-		if (count == 0 && help_scan(NULL, HELP_LIST) < 0) {
+		fd = open(VFS_HELP_FILE, O_RDONLY, 0);
+
+		if (fd < 0) {
 			printf("help: no " VFS_HELP_FILE " on this board (dcp it: make help-file)\n");
+			return help_start(H_FOOT, NULL, 0) < 0 ? -1 : 0;
 		}
 
-		printf("help NAME: NAME's whole card; NAME -h: its usage. A name in /dev (a pin, a val) "
-		       "is a command too: help pin-node, help val-node\n");
+		close(fd);
 
-		return 0;
+		return help_start(H_FILE_LIST, NULL, 0) < 0 ? -1 : 0;
 	}
 
-	if (help_scan(help_base(argv[1]), HELP_WHOLE) == 0 || vfs_help_short(argv[1])) {
+	long at = help_card_at(help_base(argv[1]));
+
+	if (at >= 0) {
+		return help_start(H_WHOLE, NULL, (uint32_t)at) < 0 ? -1 : 0;
+	}
+
+	if (vfs_help_short(argv[1])) {
 		return 0;
 	}
 

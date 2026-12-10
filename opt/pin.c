@@ -193,6 +193,12 @@ int pin_node_execute(void *args, int argc, char *argv[])
 	if (args == NULL)
 		return -1;
 
+	if (argc == 2 && strcmp(argv[1], "-h") == 0) {
+		if (!vfs_help_short("pin-node"))
+			printf("usage: NAME [VALUE]\n");
+		return 0;
+	}
+
 	/* NAME: its value; NAME VALUE: writes it (as a val node; -i -s and -o 1 0 VALUE still work) */
 	if (argc == 1 || (argc == 2 && argv[1][0] != '-') || (argc == 2 && argv[1][1] >= '0' && argv[1][1] <= '9')) {
 		float value;

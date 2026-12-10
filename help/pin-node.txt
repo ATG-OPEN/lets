@@ -19,6 +19,7 @@ OPTIONS
     (none)              read the value once and print it (OUTPUT)
     VALUE               a number (1, 0, 0.25, -3): write it, then print the value read back
     -i -s               the same as NAME alone
+    -h                  this usage (nothing is read or written)
     -i -l DELAY DELTA   a task: every 10 ms it reads the value and prints it when it moved by
                         DELTA or more since the last print, or when DELAY s passed since the
                         last print (DELAY below 0.1: only on change). Runs until `kill NAME`;

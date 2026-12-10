@@ -310,6 +310,7 @@ static void command(void)
 	CHECK(system("led1 1") == 0 && (lat[4] & 1) && system("led1") == 0 && system("led1 0") == 0 && !(lat[4] & 1));
 	CHECK(system("fan 0.5") == 0 && duty[0] == 500 && system("vin") == 0 && system("vin 3") == -1);
 	CHECK(system("led1 on") == -1 && system("led1 1x") == -1 && !(lat[4] & 1));
+	CHECK(system("led1 1") == 0 && system("led1 -h") == 0 && (lat[4] & 1) && system("led1 0") == 0);
 	/* a driver's pins (SPI1's) */
 	CHECK(pin_claim("RF5") == 0 && pin_claim("rf5") == -1 && pin_claim("RE0") == -1 && pin_claim("X1") == -1);
 	CHECK(system("pin sck RF5 out") == -1);
