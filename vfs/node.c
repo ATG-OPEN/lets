@@ -9,6 +9,7 @@
 
 #include "../kernel/task.h"
 
+#include <stdio.h>
 #include <unistd.h>
 #include <string.h>
 
@@ -73,12 +74,14 @@ int vfs_std_execute(void *args, int argc, char *argv[])
 	bool terminal = (argc == 3 && strcmp(argv[1], "-t") == 0);
 
 	if (argc != 2 && !terminal) {
+		printf("usage: std [-t] NODE\n");
 		return -1;
 	}
 
 	int fd = open(argv[argc - 1], O_RDWR, 0);
 
 	if (fd < 0) {
+		printf("std: cannot open %s\n", argv[argc - 1]);
 		return -1;
 	}
 

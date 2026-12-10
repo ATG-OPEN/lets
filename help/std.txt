@@ -2,7 +2,7 @@ std - set the console: the streams of every task with none of its own
 usage: std NODE
        std -t NODE
   NODE  a node (ttyS1) or a file of a file system   -t  a terminal for a person
-result: 0; -1 with no message: wrong arguments, or NODE cannot be opened
+result: 0; -1 usage (wrong arguments), cannot open NODE
 
 DESCRIPTION
 Opens NODE for reading and writing and makes it the console: stdin and stdout of every task
@@ -24,8 +24,9 @@ $ std ttyS1
 $ std -t ttyS1
 
 ERRORS
-std prints no message. -1 means: no NODE, too many arguments, an option other than -t, or
-NODE cannot be opened for reading and writing; the console is unchanged.
+usage: std [-t] NODE    no NODE, too many arguments, or an option other than -t
+std: cannot open NODE   NODE is not there or cannot be read and written
+After either the console is unchanged.
 
 NOTES
 - Careful: after std the shell no longer reads where you typed. A NODE nobody is on leaves

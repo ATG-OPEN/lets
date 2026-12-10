@@ -571,6 +571,7 @@ static int __attribute__((unused)) bin_cp(void *args, int argc, char *argv[]) /*
 			n = read(in, buffer, BIN_BUFFER_SIZE);
 
 			if (n > 0 && write(out, buffer, n) != n) {
+				printf("write failed (full?)\n");
 				total = -1;
 				break;
 			}
