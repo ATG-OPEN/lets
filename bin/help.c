@@ -5,7 +5,7 @@
  * help: every command's help, for a person and for an agent (docs/help-cards.md).
  *
  *   help            one line per command (each card's first line), then how to read more
- *   help NAME       the whole card, /user/help/NAME.txt (VFS_HELP_DIR) when the board has it,
+ *   help NAME       the whole card, from /user/help.txt (VFS_HELP_FILE) when the board has it,
  *                   else the short part compiled in
  *   NAME -h         the short part (system(), vfs/posix.c: any command, one argument "-h")
  *
@@ -20,8 +20,8 @@
 #include <string.h>
 #include <unistd.h>
 
-#ifndef VFS_HELP_DIR
-#define VFS_HELP_DIR "/user/help" /* the whole cards, NAME.txt */
+#ifndef VFS_HELP_FILE
+#define VFS_HELP_FILE "/user/help.txt" /* the whole cards, one file: each after a line "\fNAME" */
 #endif
 
 const vfs_help_t vfs_help[] __attribute__((weak)) = {{"", ""}};
@@ -58,34 +58,74 @@ int vfs_help_short(const char *name)
 	return 1;
 }
 
-/* the whole card from VFS_HELP_DIR: 0, or -1 when the board has no such file */
+/*
+ * The whole card from VFS_HELP_FILE (tools/helpgen.py --cards; a flat file system as the DiRo6's
+ * /user takes one file, not a directory): the lines after "\fNAME" up to the next "\f" line.
+ * 0, or -1 when the board has no such file or no card NAME in it.
+ */
 static int help_card(const char *name)
 {
-	char path[sizeof(VFS_HELP_DIR) + VFS_NODE_NAME_MAX + 5];
-	char buffer[32];
-	int fd;
-	int n;
+	char in[32];
+	char out[32];
+	char head[VFS_NODE_NAME_MAX + 2];
+	unsigned int hn = 0, on = 0;
+	int fd, n;
+	int state = 0; /* 0 a line's start, 1 in a line, 2 in a "\f" line */
+	int found = 0;
 
-	if (strlen(name) > VFS_NODE_NAME_MAX || strchr(name, '/') != NULL) {
-		return -1;
-	}
-
-	strcpy(path, VFS_HELP_DIR "/");
-	strcat(path, name);
-	strcat(path, ".txt");
-	fd = open(path, O_RDONLY, 0);
+	fd = open(VFS_HELP_FILE, O_RDONLY, 0);
 
 	if (fd < 0) {
 		return -1;
 	}
 
-	while ((n = read(fd, buffer, sizeof(buffer))) > 0) {
-		printf("%.*s", n, buffer);
+	while (found < 2 && (n = read(fd, in, sizeof(in))) > 0) {
+		for (int i = 0; i < n && found < 2; i++) {
+			char c = in[i];
+
+			if (state == 0 && c == '\f') {
+				if (found) {
+					found = 2; /* the next card: done */
+					break;
+				}
+
+				state = 2;
+				hn = 0;
+				continue;
+			}
+
+			if (state == 2) {
+				if (c == '\n') {
+					head[hn < sizeof(head) ? hn : sizeof(head) - 1] = '\0';
+					found = (hn < sizeof(head) && strcmp(head, name) == 0);
+					state = 0;
+				} else if (hn < sizeof(head)) {
+					head[hn++] = c;
+				}
+
+				continue;
+			}
+
+			state = (c == '\n') ? 0 : 1;
+
+			if (found) {
+				out[on++] = c;
+
+				if (on == sizeof(out)) {
+					printf("%.*s", (int)on, out);
+					on = 0;
+				}
+			}
+		}
+	}
+
+	if (on > 0) {
+		printf("%.*s", (int)on, out);
 	}
 
 	close(fd);
 
-	return 0;
+	return found ? 0 : -1;
 }
 
 int bin_help(void *args, int argc, char *argv[])

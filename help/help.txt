@@ -6,7 +6,9 @@ result: 0; -1 no such command
 DESCRIPTION
 Only reads. Without NAME: one line for each command the board has a help for (its card's
 first line), by name, then a line on how to read more. With NAME: NAME's whole card from
-/user/help/NAME.txt when the board has that file, else the short part built into the firmware.
+/user/help.txt when the board has that file and NAME's card is in it, else the short part built
+into the firmware. /user/help.txt holds every card, each after a line of a form feed and the name
+(made by `make help-file` of the board; copied with dcp).
 `NAME -h` (any command, that one argument) prints the short part too, and the command does not
 run; a command with no help built in runs with -h as it did.
 

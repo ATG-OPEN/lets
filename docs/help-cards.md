@@ -8,9 +8,13 @@ well as to a person.
 - The **short part** (from the top to the first empty line) is compiled into the firmware:
   `NAME -h` prints it, `help` lists the first line of every command. At most 6 lines and 320
   bytes (`tools/helpgen.py` refuses more): flash is small (the DiRo6 has ~28 KB left).
-- The **whole card** is a file: `help NAME` prints `/user/help/NAME.txt` when the board has it
-  (the DiRo6 does; the GA606 boards keep only the short part, their /user holds nn.bin), else the
-  short part. The repo's cards are also what a Mac/Onion-side agent reads.
+- The **whole cards** are one file: `help NAME` prints NAME's card from `/user/help.txt` when the
+  board has it, else the short part. The file holds every card, each after a line `\fNAME` (form
+  feed, name): `make help-file` of the board (`tools/helpgen.py --cards`) writes
+  `build/help.txt`, `dcp build/help.txt PATH:/user/help.txt` copies it. One file, as the DiRo6's
+  /user is a flat file system (no directories, 64 files). The DiRo6 takes it (~115 KB); the GA606
+  boards keep only the short part (their /user is 64 KB, nn.bin in it). The repo's cards are also
+  what a Mac/Onion-side agent reads.
 
 ## The short part
 

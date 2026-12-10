@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """helpgen.py OUT.c CARD.txt...: the commands' short helps as a table in flash (bin/help.c).
+helpgen.py --cards OUT.txt CARD.txt...: the whole cards in one file for the board's
+/user/help.txt (`help NAME` reads it): each card after a line "\fNAME".
 
 Each CARD is help/NAME.txt (docs/help-cards.md): its short part, from the top to the first empty
 line, goes into vfs_help[] for `NAME -h` and `help`. Refuses a card that breaks the format: the
@@ -48,16 +50,31 @@ def c_string(s):
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    cards = {}
-    for p in sys.argv[2:]:
+    whole = sys.argv[1] == "--cards"
+    args = sys.argv[2:] if whole else sys.argv[1:]
+    cards, paths = {}, {}
+    for p in args[1:]:
         name, short = short_part(p)
         cards[name] = short
+        paths[name] = p
+    if whole:
+        text = ""
+        for name in sorted(paths):
+            with open(paths[name], encoding="ascii") as f:
+                card = f.read()
+            if "\f" in card:
+                sys.exit("helpgen: %s: a form feed in the card" % paths[name])
+            text += "\f%s\n%s%s" % (name, card, "" if card.endswith("\n") else "\n")
+        with open(args[0], "w", encoding="ascii") as f:
+            f.write(text)
+        print("help: %d cards, %d bytes in %s" % (len(paths), len(text), os.path.basename(args[0])))
+        return
     out = ["/* made by lets/tools/helpgen.py from the help cards: do not edit */",
            '#include "vfs/vfs.h"', "", "const vfs_help_t vfs_help[] = {"]
     for name in sorted(cards):
         out.append('\t{"%s",\n\t %s},' % (name, c_string(cards[name])))
     out += ["};", "const unsigned int vfs_help_count = %d;" % len(cards), ""]
-    with open(sys.argv[1], "w") as f:
+    with open(args[0], "w") as f:
         f.write("\n".join(out))
     size = sum(len(n) + 1 + len(t) + 1 for n, t in cards.items())
     print("help: %d commands, %d bytes of text" % (len(cards), size))
