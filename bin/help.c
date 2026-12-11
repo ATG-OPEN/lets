@@ -15,6 +15,7 @@
  * short part from it (the DiRo6: its flash is nearly full, its /user large).
  */
 
+#include "../kernel/task.h"
 #include "../vfs/vfs.h"
 #include "lines.h"
 
@@ -266,7 +267,7 @@ static int help_start(uint8_t mode, const char *text, uint32_t at)
 /* where NAME's card starts in the file (after its "\fNAME" line), or -1 */
 static long help_card_at(const char *name)
 {
-	char in[32];
+	char in[128]; /* 2026-12-11: 32 took ~3,800 reads of a DiRo6's 121 KB of cards on SST25 */
 	char head[VFS_NODE_NAME_MAX + 2];
 	unsigned int hn = 0;
 	int state = 0;
@@ -279,6 +280,10 @@ static long help_card_at(const char *name)
 	}
 
 	while ((got = read(fd, in, sizeof(in))) > 0) {
+		/* the whole file may be read in this one call (a card near its end): busy, not hung
+		   (the DiRo6's watchdog reset the board after `pp3 -h`: late usb, by shell) */
+		task_busy();
+
 		for (int i = 0; i < got; i++) {
 			char c = in[i];
 
