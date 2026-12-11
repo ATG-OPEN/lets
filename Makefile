@@ -161,12 +161,21 @@ build/test_fwup_attack: tests/test_fwup_attack.c tests/test_fwup.c opt/fwup.c op
 build/test_ft_fw: tests/test_ft_fw.c tests/test_fwup.c opt/fwup.c opt/fwup.h $(VFS) $(FT) lib/ft.h lib/sha256.h | build
 	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DSHELL_PASSWORD_HMAC=1 tests/test_ft_fw.c opt/fwup.c $(VFS) $(FT) -o $@
 
+# nn (opt/nn): plain words to a command on the kernel (/opt/nn, /dev/nn, nn -x) with the model
+# opt/nn/train/nn.bin; nn-host and the answers the model must give (opt/nn/test/answers.sh)
+NN      = opt/nn/nn.c opt/nn/lets.c opt/nn/act.c lib/app.c
+build/test_nn: tests/test_nn.c $(NN) opt/nn/nn.h $(VFS) | build
+	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -I. -DNN_WORDS='"/user/nn.words"' -DNN_MODEL_SRC='"opt/nn/train/nn.bin"' \
+	    tests/test_nn.c $(NN) $(VFS) -lm -o $@
+build/nn-host: opt/nn/nn.c opt/nn/nn.h opt/nn/host.c | build
+	$(CC) -O2 -std=c99 -Wall -Wextra -Werror -pedantic -DNN_MALLOC=nn_host_malloc -o $@ opt/nn/nn.c opt/nn/host.c
+
 LIBS    = $(wildcard lib/*.c) $(wildcard opt/*.c)
 
 libs: | build
 	for f in $(LIBS); do $(CC) $(CFLAGS) $(PRELUDE) -Werror -c $$f -o build/$$(basename $$f .c).o || exit 1; done
 
-test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_pin build/test_i2c build/test_binopt build/test_top build/test_netsh build/test_core_attack build/test_ft build/test_ft_nohmac build/test_ft_attack build/test_fwup build/test_fwup_attack build/test_ft_fw build/test_float_attack libs
+test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build/test_proc build/test_vfs build/as_test build/test_nrf52 build/test_tty build/test_tty_dpx build/test_clkguard build/test_clkguard_off build/test_pin build/test_i2c build/test_binopt build/test_top build/test_netsh build/test_core_attack build/test_ft build/test_ft_nohmac build/test_ft_attack build/test_fwup build/test_fwup_attack build/test_ft_fw build/test_float_attack build/test_nn build/nn-host libs
 	./build/test_kernel
 	./build/test_storage
 	./build/test_sleep
@@ -192,6 +201,8 @@ test: build/test_kernel build/test_storage build/test_sleep build/test_wdt build
 	./build/test_fwup_attack
 	./build/test_ft_fw
 	./build/test_float_attack
+	./build/test_nn
+	sh opt/nn/test/answers.sh build/nn-host opt/nn/train/nn.bin
 	$(CC) $(CFLAGS) $(PRELUDE) -Werror -fsyntax-only -DTTY_PORTS=2 -DTTY_DPX_AUTO=0 -Itests/pic24 port/pic24/tty.c
 	$(CC) $(CFLAGS) -Werror -fsyntax-only -Itests/pic24i2c port/pic24/i2c1.c
 	for f in $(KERNEL); do $(CC) $(CFLAGS) $(NOFS) $(PRELUDE) -Werror -fsyntax-only -DVFS_PROC=0 -DVFS_POLL=0 -DBIN_DATE=0 -DBIN_TOP=0 -DBIN_FILES=0 $$f || exit 1; done

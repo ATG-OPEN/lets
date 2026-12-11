@@ -1,0 +1,139 @@
+nn - plain words to a command: answers it; with -x also does it
+usage: nn [-v] [-x [-y]] WORDS...  (-x: do it after asking; -y: at once)
+       nn -y                       (do what nn -x asked)
+       nn -m MODEL [-w WORK] | nn
+result: "ANSWER   (N ms)"; 0, -1 busy/no model/no node
+
+DESCRIPTION
+  A small integer neural network reads a sentence and answers, as words a script can take,
+  what the sentence asks for. Without -x it does not act: nothing is switched, written or read
+  on the device; a script or a person does what the answer says. With -x it does it on the
+  board's nodes (ACTING below). It never learned device names:
+  names are taken from where they stand in the sentence, so any node name works.
+  `nn WORDS` is a usual command: the shell waits (Ctrl-C stops it) while the task "nn" works,
+  a few ms per step, ~14 steps per word, so the links go on meanwhile. The first `nn ...`
+  takes the model /user/nn.bin (work file /tmp/nn.w) and makes the node /dev/nn.
+  /dev/nn: write a sentence (one write, refused while one is worked out); a read gives nothing
+  until the answer is there, then the answer and "\n" (poll: POLLIN when it is there).
+  Typed `nn ...` runs /dev/nn once it exists: the same command.
+
+OPTIONS
+  WORDS      the sentence, at most 96 bytes (more words are left out)
+  -v         also print each word with its tag (O OBJ VAL UNIT COBJ CVAL CUNIT DVAL DUNIT
+             COUNT WVAL WUNIT)
+  -x         also do the answer (ACTING): get, list and cancel at once; what changes
+             something (on off toggle set pulse follow inverse, a rule) is only said, with
+             "?", and kept for nn -y
+  -y         with -x: do it without asking (scripts); alone: do what nn -x asked last
+  -m MODEL   the model file (starts with NN1T); at most 23 characters
+  -w WORK    the work file, used only when the heap has no room for the rows (1,280 B)
+
+OUTPUT
+  nn WORDS:   ANSWER   (N ms)          (three blanks, N the time it took in ms)
+  nn -v:      WORD/TAG WORD/TAG ...    then the line above
+  nn:         nn: model MODEL, work file WORK|none (RAM only); last: ANSWER
+              (N ms)                   (the answer keeps its "\n", so N ms is on a new line;
+                                        "last: none" before any, "working" while one runs)
+  ANSWER: ACTION OBJECT [VALUE] [x COUNT] [for MS] [after MS] [if SUBJECT CMP VALUE]
+          follow|inverse OBJECT SOURCE          cancel          list
+    ACTION   on off toggle get set pulse list follow inverse cancel, or unknown
+    COUNT    toggle / pulse that many times ("ten times" -> x 10; "twice" -> x 2)
+    for MS   a pulse's length; with x COUNT the time of each step
+    after MS do it MS from now ("in 5 minutes" -> after 300000)
+    SOURCE   follow: OBJECT = SOURCE; inverse: OBJECT = not SOURCE (1 when SOURCE <= 0.5)
+    OBJECT   the words naming the thing joined by _ (led 1 -> led1, input voltage ->
+             input_voltage); - none; @V @A @C @% @W: named only by its unit
+    VALUE    a number in V, A, C, %, W (500 mV -> 0.5, 20 mA -> 0.02)
+    MS       ms (2 s -> 2000; a time without a unit is seconds)
+    CMP      > < =; a state as VALUE: is on / high / open -> = 1, is off / low / closed -> = 0
+
+ACTING (-x)
+  The answer's names are matched to nodes by /cfg/nn.words, one line each (# a comment):
+    skip pdu pdu24 board        words dropped from the front of a name (pdu_channel1: channel1)
+    channel# ch#en              a name and its node(s); # is a number (1-3 digits), the same in
+    all_channels ch1en ch2en    the node; several nodes: each of them
+    @V vout                     a subject named only by its unit
+  A name not in the file that is a node in /dev (led1) is that node. A node's value is a float
+  (pins, vals). on: 1, off: 0, toggle: 1 if it was 0 else 0, set: VALUE, pulse: 1 then 0 after
+  MS (default 500; a task "pulse"). get prints each node's value.
+  x COUNT: toggle COUNT times, or pulse (1 then 0) COUNT times, one step each MS (for MS;
+  default 500); the first step at once, the rest in a task "pulse" (most 1000 times).
+  after MS: all of it MS later, in a task "pulse".
+  follow / inverse: a task "follow" reads SOURCE every 0.1 s and writes OBJECT when it changes.
+  "... if SUBJECT CMP VALUE": a task "rule" reads SUBJECT every 0.25 s; each time the condition
+  becomes true it does the action (x COUNT and after are not used in a rule).
+  `kill rule`, `kill pulse`, `kill follow` stop one (one kill each); cancel stops all of them.
+  Output of -x:
+    nn: NODE VALUE ? (nn -y does it)          asked (nothing changed yet)
+    nn: when SUBJECT CMP VALUE: NODE VALUE ? (nn -y does it)
+    NODE NEW (was OLD)                        done, one line per node (NEW read back)
+    NODE VALUE                                get
+    nn: rule: when SUBJECT CMP VALUE; kill rule stops it
+    nn: in MS ms: NODE VALUE ? (nn -y does it)    after
+    nn: NODE toggle x COUNT, every MS ms ? (nn -y does it)
+    nn: NODE = [not ]SOURCE ? (nn -y does it)    follow, inverse
+    nn: pulse: N step(s) left; kill pulse stops it
+    nn: follow: NODE = [not ]SOURCE; kill follow stops it
+    nn: stopped N task(s) (rule, pulse, follow)   cancel
+  SAFETY: on a PDU the nodes switch real power; -y skips the question.
+
+EXAMPLES
+  The answers the model must give (test/answers.sh; N ms not shown):
+  $ nn turn led1 on                                on led1
+  $ nn give me voltage                             get voltage
+  $ nn set ch3 limit to 6.5 A                      set ch3_limit 6.5
+  $ nn blink relay 2 for 500 ms                    pulse relay2 for 500
+  $ nn if voltage is higher than 5V turn off led   off led if voltage > 5
+  $ nn switch the fan on when it is over 30 C      on fan if @C > 30
+  $ nn what can you control                        list
+  $ nn tell me a joke                              unknown
+  $ nn toggle pp1 ten times                        toggle pp1 x 10
+  $ nn blink led2 3 times                          pulse led2 x 3
+  $ nn turn off the pump in 5 minutes              off pump after 300000
+  $ nn check pp1 and put inverse on pp2            inverse pp2 pp1
+  $ nn make pp2 follow pp1                         follow pp2 pp1
+  $ nn turn pp2 off if pp1 is on                   off pp2 if pp1 = 1
+  $ nn cancel all rules                            cancel
+  In a script:
+    write /dev/nn turn led1 on
+    recv /dev/nn 3000          ($? the answer's length)
+    take a word                (on)
+    take b word                (led1)
+
+  Acting (PDU24, /cfg/nn.words as above):
+  $ nn -x pdu channel 1 turn on
+  on pdu_channel1   (580 ms)
+  nn: ch1en 1 ? (nn -y does it)
+  $ nn -y
+  ch1en 1.00 (was 0.00)
+  $ nn -x -y turn off all channels
+  off all_channels   (700 ms)
+  ch1en 0.00 (was 1.00)
+  ch2en 0.00 (was 0.00)
+
+ERRORS
+  nn: not a command (ANSWER)           -x: the answer is unknown / not an action
+  nn: no node for NAME (/cfg/nn.words, or a name in /dev)   -x: add a line to /cfg/nn.words
+  nn: set NAME to what?                -x: set without a value
+  nn: N times? (1 to 1000)             -x: x 0, or more than 1000
+  nn: nothing asked (nn -x WORDS first)    nn -y with nothing kept
+  nn: NODE cannot be read|written      -x: the node refused
+  nn: busy (one sentence at a time)    a sentence is being worked out (also "nn: busy" for -m)
+  nn: MODEL is not a model (NN1T)      no such file, or not a model (also the first `nn` with
+                                       no /user/nn.bin)
+  nn: no memory                        no heap for the work (~715 B); nothing else touched
+  nn: no task                          the task table is full
+  nn: no node (LETS_STORAGE nodes?)    /dev/nn could not be made
+  nn: stopped                          the answer after `kill nn` or Ctrl-C
+  nn: no model file | model file cut short | a model this build cannot run (size) |
+  no work file | work file full | read error (model or work file)
+                                       printed as the answer: the model or work file failed
+  usage: nn -m MODEL [-w WORK] | nn [-v] WORDS... | nn     an unknown option
+
+NOTES
+  - Model: /user/nn.bin on both families (copy with `dcp nn.bin PATH:/user/nn.bin`; on the
+    DiRo6 `runft` first). Read piece by piece, never in RAM.
+  - The DiRo6 with all seven links has little heap: `nn: no memory` means stop a link first.
+
+SEE ALSO
+  as (write, recv, take), runft, dcp, val, io

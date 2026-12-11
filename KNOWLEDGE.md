@@ -229,6 +229,10 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
 - `docs/` - `kernel.md`, `vfs.md`, `argscript.md`, `porting.md`, `linux.md`, `ft.md`.
   `pic24` (`wdt.c`: watchdog / reset-cause hooks, `clkguard.c`: the clock against the LPRC).
 - `opt/fwup.c` - firmware update (port-independent); `port/pic24/fwup.c` - its dual partition back end.
+- `opt/nn/` - nn: plain words to a command (int8 network, model `train/nn.bin` 44 KB, read from a file
+  piece by piece; `/opt/nn`, `/dev/nn`, `nn -x` acts on nodes by `/cfg/nn.words`); trainer in
+  `train/` (PyTorch, sentences from `gen.py` only). Moved from drn-boards common/nn 2026-12-11 (owner:
+  part of LETS, the model open source). Test `tests/test_nn.c`; boards build `opt/nn/{nn,lets,act}.c`.
 - `docs/` - `kernel.md`, `vfs.md`, `argscript.md`, `porting.md`, `linux.md`, `fwup.md`.
 - `examples/host/`, `tests/` - PC demos and host tests.
 

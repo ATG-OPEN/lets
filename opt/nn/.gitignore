@@ -1,0 +1,3 @@
+build/
+train/.venv/
+train/__pycache__/

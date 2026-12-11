@@ -92,7 +92,8 @@ resets a PIC24FJ GA6xx/GB6xx whose clock runs far off, is `port/pic24/clkguard.c
 "Clock guard"; points made by `pin` lines of the rc are `opt/pin.c` + `opt/pinio.c` with
 `port/pic24/pin.c`, SPI1 as `/dev/spi1` is `vfs/dev/spidev.c` with `port/pic24/spi1.c`,
 docs/porting.md "Pins", "SPI"). `opt/gpa.c` is now `opt/pin.c` (`opt/gpa.c` and `opt/gpa.h` keep the
-old names: link one of `gpa.c` / `pin.c`). Without
+old names: link one of `gpa.c` / `pin.c`); `nn` (plain words to a command, a small int8 network
+with its model and trainer, open source as all of LETS) is `opt/nn/` (`opt/nn/README.md`). Without
 tfs define `VFS_NO_TFS`; with it add `vfs/tfs.c`, `vfs/tfsvfs.c` and the memory drivers from
 `vfs/dev/` (`vfs/dev/flash24.c` with `port/pic24/flash24.c`). A project from before 2026-11-19
 changes: `bin/tmp.c` -> `vfs/tmp.c`, `vfs/bin.c` -> `bin/bin.c`, `vfs/ed.c` -> `bin/ed.c`,
