@@ -243,6 +243,11 @@ static void proc_stat(proc_text_t *l)
 
 	proc_put(l, "  reset ");
 	proc_reset(l);
+
+	if (vfs_storage_alert[0] != '\0') {
+		proc_put(l, "  ");
+		proc_put(l, vfs_storage_alert); /* a memory that did not mount, or was new (vfs.h) */
+	}
 }
 
 static void proc_meminfo(proc_text_t *l)

@@ -1551,13 +1551,98 @@ int umount(const char *path)
 	return 0;
 }
 
+#ifndef VFS_BLANK_CHECK
+#define VFS_BLANK_CHECK 4096u /* bytes looked at by vfs_blk_blank(): a tfs's header, entries, FAT */
+#endif
+
+char vfs_storage_alert[32];
+
+bool vfs_blk_blank(vfs_blk_t *blk)
+{
+	uint8_t b[32];
+	uint32_t n = (blk->size < VFS_BLANK_CHECK) ? blk->size : VFS_BLANK_CHECK;
+
+	for (uint32_t at = 0; at < n; at += sizeof(b)) {
+		unsigned int k = (n - at < sizeof(b)) ? (unsigned int)(n - at) : sizeof(b);
+
+		if (blk->read(blk, at, b, k) < 0) {
+			return false; /* not readable: not known to be new */
+		}
+
+		for (unsigned int i = 0; i < k; i++) {
+			if (b[i] != 0xFFu) {
+				return false;
+			}
+		}
+	}
+
+	return true;
+}
+
+void vfs_storage_note(const char *dev, const char *what)
+{
+	if (vfs_storage_alert[0] != '\0' && strstr(what, "unreadable") == NULL) {
+		return; /* the first stays, unless this one is worse */
+	}
+
+	if (strstr(vfs_storage_alert, "unreadable") != NULL) {
+		return;
+	}
+
+	/* "DEV WHAT", cut to fit (no snprintf: smart-io links no full vfprintf for it) */
+	size_t n = 0;
+
+	for (const char *s = dev; *s != '\0' && n < sizeof(vfs_storage_alert) - 2u; s++) {
+		vfs_storage_alert[n++] = *s;
+	}
+
+	vfs_storage_alert[n++] = ' ';
+
+	for (const char *s = what; *s != '\0' && n < sizeof(vfs_storage_alert) - 1u; s++) {
+		vfs_storage_alert[n++] = *s;
+	}
+
+	vfs_storage_alert[n] = '\0';
+}
+
+/* @p dev of file system @p type at @p path: as it is, else formatted when erased, else kept */
+static int vfs_mount_type_keep(const char *type, const char *dev, const char *path)
+{
+	vfs_blk_t *blk;
+
+	if (vfs_mount_type(type, dev, path, false) == 0) {
+		return 0;
+	}
+
+	blk = vfs_blk_get(dev);
+
+	if (blk == NULL || !vfs_blk_blank(blk)) {
+		vfs_storage_note(dev, "unreadable, kept");
+		return -1;
+	}
+
+	if (vfs_mount_type(type, dev, path, true) < 0) {
+		return -1;
+	}
+
+	vfs_storage_note(dev, "new, formatted");
+
+	return 0;
+}
+
+int vfs_mount_keep(const char *dev, const char *path)
+{
+	return vfs_mount_type_keep("tfs", dev, path);
+}
+
 int vfs_boot(const char *type, const char *dev)
 {
 	static const char rc[] = VFS_BOOT_RC;
 	vfs_path_t p;
 
-	/* format: a new device (or one holding something else) gets an empty file system */
-	if (vfs_mount_type(type, dev, "/boot", true) < 0) {
+	/* a new (erased) device gets an empty file system; one holding anything else that does not
+	   mount is kept as it is (said in `top`) and the recovery console runs */
+	if (vfs_mount_type_keep(type, dev, "/boot") < 0) {
 		/* no /boot: the recovery console, line by line */
 		char line[32];
 

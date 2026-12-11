@@ -918,13 +918,25 @@ static void test_tree(void)
 	CHECK(vfs_resolve("~/hello", &p) == 0 && p.kind == VFS_FILE);
 	CHECK(vfs_resolve("~", &p) == 0 && p.kind == VFS_DIR && vfs_mount_get(p.dir, NULL) != NULL);
 
-	/* vfs_boot: a new device gets a file system and the recovery rc; an edited rc stays */
+	/* vfs_boot: a device holding something that does not mount is kept as it is (not formatted,
+	   said in vfs_storage_alert: a PDU24's /boot, 2026-12-11); an erased (new) one gets a file
+	   system and the recovery rc; an edited rc stays */
 	static uint8_t boot_mem[1020]; /* as a PIC24FJ program flash page */
 	static ramdisk_t boot0;
 	vfs_interpreter_set(line_script);
 	memset(boot_mem, 0x5A, sizeof(boot_mem));
 	CHECK(ramdisk_init(&boot0, boot_mem, sizeof(boot_mem)) == 0 && vfs_blk_register("boot0", &boot0.blk) == 0);
-	CHECK(vfs_boot("tfs", "boot0") == 0);
+	vfs_storage_alert[0] = '\0';
+	CHECK(vfs_boot("tfs", "boot0") == -1 && strcmp(vfs_storage_alert, "boot0 unreadable, kept") == 0);
+	CHECK(boot_mem[0] == 0x5A && boot_mem[sizeof(boot_mem) - 1] == 0x5A); /* not a byte changed */
+	CHECK(strstr(capture("cat /proc/stat"), "boot0 unreadable, kept") != NULL);
+	CHECK(system("umount /boot") == -1);                                    /* not mounted */
+	vfs_storage_alert[0] = '\0';
+	CHECK(vfs_mount_keep("boot0", "/mnt/k") == -1 && strcmp(vfs_storage_alert, "boot0 unreadable, kept") == 0);
+	memset(boot_mem, 0xFF, sizeof(boot_mem));                               /* erased: new */
+	vfs_storage_alert[0] = '\0';
+	CHECK(vfs_boot("tfs", "boot0") == 0 && strcmp(vfs_storage_alert, "boot0 new, formatted") == 0);
+	vfs_storage_alert[0] = '\0';
 	CHECK(read_all("/boot/rc", buf, sizeof(buf)) > 0 && strcmp(buf, VFS_BOOT_RC) == 0);
 	CHECK(system("echo echo edited > /boot/rc") == 0 && system("umount /boot") == 0);
 	CHECK(vfs_boot("tfs", "boot0") == 0 && strcmp(capture("/boot/rc"), "edited\n") == 0);

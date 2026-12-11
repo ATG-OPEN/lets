@@ -417,6 +417,32 @@ vfs_blk_t *vfs_blk_get(const char *path);
  */
 int vfs_sync(void);
 
+/**
+ * @brief Whether block device @p blk is still erased where a file system starts (its first
+ * VFS_BLANK_CHECK bytes all 0xFF): a new memory, which a mount may format. One that holds
+ * anything else is never formatted by a mount (2026-12-11: a PDU24's /boot found unreadable at one
+ * start was wiped by the mount's format, silently; now it is kept as it is, and said).
+ */
+bool vfs_blk_blank(vfs_blk_t *blk);
+
+/**
+ * The first storage problem a mount met, for `top`'s first line: "DEV unreadable, kept" (not
+ * mounted, nothing changed: `mkfs` or the board's files put back decide) wins over "DEV new,
+ * formatted" (an erased memory, as on a new board). Empty: none since the start.
+ */
+extern char vfs_storage_alert[32];
+
+/** @brief Records @p what about block device @p dev in vfs_storage_alert (the first; "unreadable" wins). */
+void vfs_storage_note(const char *dev, const char *what);
+
+/**
+ * @brief Mounts the board's own storage @p dev (tfs) at @p path at start: as it is; formatted only
+ * when erased (a new memory, vfs_blk_blank()); anything else unmountable is left as it is, not
+ * mounted, and said in vfs_storage_alert. (`mount -f` and RAM disks still format with vfs_mount().)
+ * @return 0 mounted, -1 not.
+ */
+int vfs_mount_keep(const char *dev, const char *path);
+
 /** @brief The name block device @p blk is registered under, or "?". */
 const char *vfs_blk_name(const vfs_blk_t *blk);
 
@@ -430,7 +456,8 @@ const char *vfs_blk_name(const vfs_blk_t *blk);
  * ...
  * system("/boot/rc");                      // after the other inits, with argscript
  * @endcode
- * A device with no file system is formatted (mount with format). When there
+ * An erased device is formatted (mount with format; one holding anything else is kept as it is
+ * and said in vfs_storage_alert, never formatted: vfs_blk_blank()). When there
  * is no /boot/rc (a new board, a deleted rc) it gets VFS_BOOT_RC, the same on
  * every board: a console on ttyS1 to write the board's rc from. An rc that is
  * there stays as it is. When /boot can't be mounted, VFS_BOOT_RC is run at
