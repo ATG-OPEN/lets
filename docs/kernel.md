@@ -66,6 +66,11 @@ A command whose work goes on in a task of its own (as `top` does: one line per c
 packet port only delays a line) calls `shell_wait(task)`: the shell it was typed into shows no
 prompt and reads no input until that task ends, and Ctrl-C stops it.
 
+A command with a mode of its own (`nn -i`, a chat) calls `shell_take(take, prompt)`: until
+`take(line)` returns 0 or Ctrl-C, each line typed at that shell (terminal or link) goes whole to
+`take` instead of running as a command, and the shell shows `prompt`. `take` runs as the typed
+line did, so it may start a task and `shell_wait()` it. Only from a typed line, not a script.
+
 Tasks never block or busy-wait; keep each call short.
 
 ## Watchdog

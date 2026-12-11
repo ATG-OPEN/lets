@@ -133,6 +133,8 @@ typedef struct {
 	uint8_t granted; /* the input handle + 1 the password was given on, 0: none */
 #endif
 	bool hangup; /* its input said EIO: the other end is gone (netsh ended), the shell ends */
+	int (*take)(char *line); /* shell_take(): its typed lines go there, not to system() */
+	const char *take_prompt; /* and its prompt */
 } shell_t;
 
 static shell_t shell_console;		   /* the one shell_initialize() starts */
@@ -382,6 +384,9 @@ static void shell_link_keys(void)
 		stop = true;
 	}
 
+	if (ctrl_c) {
+		shell->take = NULL; /* Ctrl-C also ends a shell_take() mode */
+	}
 	if (stop) {
 		shell_wait_stop(ctrl_c);
 	}
@@ -544,6 +549,16 @@ static void shell_run(char *line)
 {
 	shell_typed = shell;
 
+	if (shell->take != NULL) {
+		/* a program took the lines (shell_take()): the whole line is its, no ';' or '&' */
+		shell_typed_in = task_streams()->in;
+		if (shell->take(line) <= 0) {
+			shell->take = NULL;
+		}
+		shell_typed = NULL;
+		return;
+	}
+
 	while (line != NULL && !task_stopping()) {
 #ifndef SHELL_NO_PASSWORD
 		if (shell_out) {
@@ -610,6 +625,26 @@ void shell_prompt_set(void (*prompt)(void))
 	shell_prompt_print = (prompt != NULL) ? prompt : shell_prompt_default;
 }
 
+int shell_take(int (*take)(char *line), const char *prompt)
+{
+	if (shell_typed == NULL) {
+		return -1; /* not a line typed at a shell (a script, rc, a background command) */
+	}
+	shell_typed->take = take;
+	shell_typed->take_prompt = prompt;
+	return 0;
+}
+
+/* the prompt: a shell_take() mode's, else the shell's */
+static void shell_prompt_out(void)
+{
+	if (shell->take != NULL && shell->take_prompt != NULL) {
+		shell_print(shell->take_prompt);
+	} else {
+		shell_prompt_print();
+	}
+}
+
 /*
  * A link: once a line has run (and a task it left has ended), the prompt, after what the command
  * wrote, so a program knows the command is done, also when it wrote nothing.
@@ -619,7 +654,7 @@ static void shell_done(void)
 	if (shell->done && !shell_waiting() && !task_stopping()) {
 		shell->done = false;
 		fsync(1);
-		shell_prompt_print();
+		shell_prompt_out();
 		shell_flush();
 	}
 }
@@ -635,7 +670,7 @@ static void shell_prompt_show(void)
 		return;
 	}
 #endif
-	shell_prompt_print();
+	shell_prompt_out();
 }
 
 static void shell_prompt(void)
@@ -648,7 +683,7 @@ static void shell_prompt(void)
 static void shell_redraw(unsigned int shown)
 {
 	shell_print("\r");
-	shell_prompt_print();
+	shell_prompt_out();
 	shell_write(shell->buffer, shell->length);
 
 	/* blank out what is left of a longer line, then step back */
@@ -960,6 +995,7 @@ static void shell_key(char c)
 	}
 	case KEY_CTRL_C:
 		shell_print("^C\r\n");
+		shell->take = NULL; /* also ends a shell_take() mode */
 		shell->length = 0;
 		shell->overlong = false;
 		shell->prompted = false;
@@ -1000,6 +1036,18 @@ static void shell_lines(bool all)
 
 	while (shell->length > 0 && !task_stopping()) {
 		unsigned int n = 0;
+		char *c = (shell->take != NULL) ? memchr(buf, 0x03, shell->length) : NULL;
+
+		/* a link's Ctrl-C ends a shell_take() mode (what came before it goes too) */
+		if (c != NULL) {
+			n = (unsigned int)(c - buf) + 1u;
+			shell->length -= n;
+			memmove(buf, buf + n, shell->length);
+			shell->take = NULL;
+			shell_print("^C\n");
+			shell->done = true;
+			continue;
+		}
 
 		while (n < shell->length && buf[n] != '\n' && buf[n] != '\r') {
 			n++;

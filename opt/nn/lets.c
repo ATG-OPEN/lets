@@ -10,6 +10,8 @@
  *   nn -m MODEL [-w WORK]    another model or work file (the work file is used only when the heap
  *                            has no room for the rows; on the DiRo6 /tmp is the SPI SRAM)
  *   nn                       the model, the last answer
+ *   nn -i [-y]               a chat: each typed line is a sentence for nn -x (-y: done at once,
+ *                            else asked: y does it, n drops it); exit or Ctrl-C leaves
  *   /dev/nn                  write a sentence (one write); read the answer: nothing while it is
  *                            worked out, then the answer and "\n" (poll: POLLIN when it is there)
  *
@@ -271,6 +273,67 @@ static const vfs_handler_t handlers = {
 	.poll_handler = n_poll,
 };
 
+/* ---- the chat: nn -i [-y] (shell_take()) ---- */
+
+/* a typed LINE: exit / quit / q ends the chat (0); y / n do or drop what was asked; else the
+   sentence goes to nn -x [-y] (the shell waits for its answer as for a typed nn) */
+static int chat(char *line, int yes)
+{
+	char *av[NN_TMAX + 3];
+	int k = 0;
+
+	av[k++] = "nn";
+	av[k++] = "-x";
+	if (yes)
+		av[k++] = "-y";
+	for (char *p = line; *p && k < (int)(sizeof(av) / sizeof(av[0]));) {
+		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+			*p++ = 0;
+		if (!*p)
+			break;
+		av[k++] = p;
+		while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n')
+			p++;
+	}
+	if (k == 2 + yes)
+		return 1;
+	if (k == 3 + yes) {
+		const char *w = av[2 + yes];
+
+		if (strcmp(w, "exit") == 0 || strcmp(w, "quit") == 0 || strcmp(w, "q") == 0) {
+			printf("nn: chat ended\n");
+			return 0;
+		}
+		if (!yes && (strcmp(w, "y") == 0 || strcmp(w, "yes") == 0)) {
+			av[1] = "-y";
+			nn_command(NULL, 2, av);
+			return 1;
+		}
+		if (!yes && (strcmp(w, "n") == 0 || strcmp(w, "no") == 0)) {
+			if (node)
+				node->pending[0] = 0;
+			printf("nn: dropped\n");
+			return 1;
+		}
+	}
+	if (av[2 + yes][0] == '-') {
+		printf("nn: a sentence, not an option (exit leaves)\n");
+		return 1;
+	}
+	nn_command(NULL, k, av);
+	return 1;
+}
+
+static int chat_ask(char *line)
+{
+	return chat(line, 0);
+}
+
+static int chat_yes(char *line)
+{
+	return chat(line, 1);
+}
+
 /* ---- the command ---- */
 
 static int nn_command(void *args, int argc, char *argv[])
@@ -328,7 +391,7 @@ static int nn_command(void *args, int argc, char *argv[])
 		return 0;
 	}
 	{
-		int i = 1, verbose = 0, act = 0, yes = 0;
+		int i = 1, verbose = 0, act = 0, yes = 0, talk = 0;
 
 		for (; i < argc && argv[i][0] == '-' && argv[i][1] && !argv[i][2]; i++) {
 			if (argv[i][1] == 'v')
@@ -337,11 +400,27 @@ static int nn_command(void *args, int argc, char *argv[])
 				act = 1;
 			else if (argv[i][1] == 'y')
 				yes = 1;
+			else if (argv[i][1] == 'i')
+				talk = 1;
 			else
 				break;
 		}
+		if (talk) {
+			/* nn -i [-y]: a chat; each typed line is a sentence for nn -x (-y: done at once) */
+			if (i < argc || verbose) {
+				printf("usage: nn -i [-y]\n");
+				return -1;
+			}
+			if (shell_take(yes ? chat_yes : chat_ask, yes ? "nn -y> " : "nn> ") < 0) {
+				printf("nn -i: only typed at a shell\n");
+				return -1;
+			}
+			printf(yes ? "nn: chat, each sentence done at once; exit or Ctrl-C leaves\n"
+				   : "nn: chat, each sentence asked first (y does it, n drops it); exit or Ctrl-C leaves\n");
+			return 0;
+		}
 		if (i < argc && argv[i][0] == '-') {
-			printf("usage: nn [-v] [-x [-y]] WORDS... | nn -y | nn -m MODEL [-w WORK] | nn\n");
+			printf("usage: nn [-v] [-x [-y]] WORDS... | nn -y | nn -i [-y] | nn -m MODEL [-w WORK] | nn\n");
 			return -1;
 		}
 		if (i == argc && yes) {

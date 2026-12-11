@@ -1,6 +1,6 @@
 nn - plain words to a command: answers it; with -x also does it
 usage: nn [-v] [-x [-y]] WORDS...  (-x: do it after asking; -y: at once)
-       nn -y                       (do what nn -x asked)
+       nn -y | nn -i [-y]         (do what -x asked | a chat)
        nn -m MODEL [-w WORK] | nn
 result: "ANSWER   (N ms)"; 0, -1 busy/no model/no node
 
@@ -25,6 +25,8 @@ OPTIONS
              something (on off toggle set pulse follow inverse, a rule) is only said, with
              "?", and kept for nn -y
   -y         with -x: do it without asking (scripts); alone: do what nn -x asked last
+  -i         a chat (CHAT below): each line typed is a sentence for nn -x, until exit
+             or Ctrl-C; with -y each one is done at once
   -m MODEL   the model file (starts with NN1T); at most 23 characters
   -w WORK    the work file, used only when the heap has no room for the rows (1,280 B)
 
@@ -111,6 +113,26 @@ EXAMPLES
   ch1en 0.00 (was 1.00)
   ch2en 0.00 (was 0.00)
 
+  Chat (nn -i: asks first; nn -i -y: does at once):
+  $ nn -i
+  nn: chat, each sentence asked first (y does it, n drops it); exit or Ctrl-C leaves
+  nn> turn on channel 1
+  on channel1   (560 ms)
+  nn: ch1en 1 ? (nn -y does it)
+  nn> y
+  ch1en 1.00 (was 0.00)
+  nn> give me voltage
+  get voltage   (430 ms)
+  vout 23.55
+  nn> exit
+  nn: chat ended
+
+CHAT
+  nn -i takes the lines typed at this shell (the console, drn-sh, netsh) until "exit" ("quit",
+  "q") or Ctrl-C; the prompt is "nn> " ("nn -y> " with -y). Each line is a sentence for nn -x
+  (with -y: nn -x -y); "y" / "yes" does what was asked, "n" / "no" drops it. Get, list and
+  cancel are done at once in both. Not from a script (nn -i: only typed at a shell).
+
 ERRORS
   nn: not a command (ANSWER)           -x: the answer is unknown / not an action
   nn: no node for NAME (/cfg/nn.words, or a name in /dev)   -x: add a line to /cfg/nn.words
@@ -123,6 +145,8 @@ ERRORS
                                        no /user/nn.bin)
   nn: no memory                        no heap for the work (~715 B); nothing else touched
   nn: no task                          the task table is full
+  nn -i: only typed at a shell         nn -i from a script or rc
+  nn: a sentence, not an option        a chat line starting with "-"
   nn: no node (LETS_STORAGE nodes?)    /dev/nn could not be made
   nn: stopped                          the answer after `kill nn` or Ctrl-C
   nn: no model file | model file cut short | a model this build cannot run (size) |

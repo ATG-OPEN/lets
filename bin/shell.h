@@ -128,6 +128,17 @@ int shell_start(void *args, int argc, char *argv[]);
 void shell_prompt_set(void (*prompt)(void));
 
 /**
+ * @brief A mode of a command (`nn -i`): the lines typed at this shell go to @p take, whole (no
+ *        ';', '&' or redirection), until it returns 0 or less, or Ctrl-C; its own @p prompt
+ *        (a constant string) meanwhile.
+ *
+ * Only from a command typed at a shell (a terminal or a link: netsh, drn-sh), not from a script.
+ * @p take runs as the typed line did: it may start a task and shell_wait() it. NULL: ends the mode.
+ * @return 0, or -1 when not called from a typed line.
+ */
+int shell_take(int (*take)(char *line), const char *prompt);
+
+/**
  * @brief Writes to the terminal with the shell's echo: a prompt uses it, so
  *        the prompt and the line go out together, in one write.
  */

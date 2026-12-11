@@ -47,7 +47,7 @@ static int fails, checks;
 		}                                                                    \
 	} while (0)
 
-static uint64_t fake_us = 1000000u;
+static uint64_t fake_us = 1000000u, t_said;
 
 static uint64_t fake_clock(void)
 {
@@ -165,6 +165,57 @@ static const char *read_nn(void)
 	return a;
 }
 
+/* a shell's line (as netsh's /dev/sh250, or a terminal): bytes in, everything it writes out */
+typedef struct {
+	char in[256], out[2048];
+	unsigned in_n, out_n;
+} io_t;
+
+static io_t link_io, term_io, *io = &link_io;
+
+static int sh_read(void *args, void *buf, unsigned int n)
+{
+	io_t *d = args;
+
+	n = n < d->in_n ? n : d->in_n;
+	memcpy(buf, d->in, n);
+	memmove(d->in, d->in + n, d->in_n - n);
+	d->in_n -= n;
+	return (int)n;
+}
+
+static int sh_write(void *args, void *buf, unsigned int n)
+{
+	io_t *d = args;
+
+	if (n > sizeof(d->out) - 1 - d->out_n)
+		n = sizeof(d->out) - 1 - d->out_n;
+	memcpy(d->out + d->out_n, buf, n);
+	d->out_n += n;
+	d->out[d->out_n] = 0;
+	return (int)n;
+}
+
+static const vfs_handler_t sh = {.read_handler = sh_read, .write_handler = sh_write};
+
+/* LINE to the shell, what it wrote cleared */
+static void say(const char *line)
+{
+	io->out_n = 0;
+	io->out[0] = 0;
+	t_said = fake_us;
+	memcpy(io->in + io->in_n, line, strlen(line));
+	io->in_n += (unsigned)strlen(line);
+}
+
+/* the shell wrote PROMPT last (the line is done), or 10 s went by */
+static int prompted(const char *prompt)
+{
+	size_t n = strlen(prompt);
+
+	return (io->out_n >= n && strcmp(io->out + io->out_n - n, prompt) == 0) || fake_us - t_said > 10000000u;
+}
+
 static int stage;
 static uint64_t t0;
 static char scratch[NN_ACT_SCRATCH], pending[NN_ANSWER_MAX + 1];
@@ -241,10 +292,85 @@ static int checks_task(void *arg, uint64_t now)
 		stage = 4;
 		return 1;
 	}
-	if (fake_us - t0 < 500000u)
+	if (stage == 4) {
+		if (fake_us - t0 < 500000u)
+			return 1;
+		CHECK(vals[1] == 1.0f);         /* inverse follows ch3en (0 now) */
+		CHECK(nn_act("cancel", 0, pending, scratch) == 0 && !task_runs("follow") && !task_runs("rule"));
+		/* nn -i: a chat at a shell (here a link shell, as drn-sh's); not from a program */
+		CHECK(system("nn -i") != 0);
+		CHECK(vfs_node_create("sh", true, &link_io, &sh) >= 0);
+		CHECK(vfs_node_create("tt", true, &term_io, &sh) >= 0);
+		CHECK(system("shell < /dev/sh > /dev/sh") == 0);
+		say("123456\n");
+		stage = 5;
 		return 1;
-	CHECK(vals[1] == 1.0f);                 /* inverse follows ch3en (0 now) */
-	CHECK(nn_act("cancel", 0, pending, scratch) == 0 && !task_runs("follow") && !task_runs("rule"));
+	}
+	/* each line: wait for its prompt, check what it wrote, say the next */
+	static const struct {
+		const char *line, *prompt, *wrote;
+	} talk[] = {
+		{"nn -i\n", "nn> ", "nn: chat, each sentence asked first"},
+		{"turn off channel 4\n", "nn> ", "ch4en 0 ? (nn -y does it)"},     /* asked: not done */
+		{"y\n", "nn> ", "ch4en 0.00 (was 1.00)"},
+		{"switch channel 4 on\n", "nn> ", "ch4en 1 ?"},
+		{"n\n", "nn> ", "nn: dropped"},
+		{"give me voltage\n", "nn> ", "vout 6.00"},
+		{"-v hello\n", "nn> ", "a sentence, not an option"},
+		{"exit\n", "/$ ", "nn: chat ended"},
+		{"echo back\n", "/$ ", "back"},                                  /* the shell's again */
+		{"nn -i -y\n", "nn -y> ", "done at once"},
+		{"turn on channel 3\n", "nn -y> ", "ch3en 1.00 (was 0.00)"},
+		{"\x03", "/$ ", ""},                                              /* Ctrl-C leaves */
+		{"echo again\n", "/$ ", "again"},
+		/* a terminal (shell -t, the console): keys, echo, Enter "\r", Ctrl-C at the prompt */
+		{"logout\n", "", ""},
+		{"", "/$ ", ""},
+		{"nn -i\r", "nn> ", "each sentence asked first"},
+		{"give me voltage\r", "nn> ", "vout 6.00"},
+		{"turn channel 3 off\r", "nn> ", "ch3en 0 ?"},
+		{"yes\r", "nn> ", "ch3en 0.00 (was 1.00)"},
+		{"\x03", "/$ ", "^C"},
+		{"echo t\r", "/$ ", "t"},
+	};
+	unsigned k = (unsigned)stage - 5;      /* talk[k - 1] was said */
+
+	if (k > 0 && strcmp(talk[k - 1].line, "logout\n") == 0) {
+		/* the link shell is done with; a terminal shell from here */
+		io = &term_io;
+		CHECK(system("shell -t < /dev/tt > /dev/tt") == 0);
+		say("123456\r");
+		stage++;
+		return 1;
+	}
+	if (k == 0) {
+		if (!prompted("/$ "))
+			return 1;
+	} else {
+		if (!prompted(talk[k - 1].prompt))
+			return 1;
+		if (strstr(io->out, talk[k - 1].wrote) == NULL || !prompted(talk[k - 1].prompt) ||
+		    fake_us - t_said > 10000000u) {
+			fails++;
+			fprintf(stderr, "FAIL chat \"%s\": wrote \"%s\"\n", talk[k - 1].line, io->out);
+		}
+		checks++;
+		if (k == 2)
+			CHECK(vals[3] == 1.0f);
+		if (k == 3)
+			CHECK(vals[3] == 0.0f);
+		if (k == 5)
+			CHECK(vals[3] == 0.0f);
+		if (k == 11)
+			CHECK(vals[2] == 1.0f);
+		if (k == 19)
+			CHECK(vals[2] == 0.0f);
+	}
+	if (k < sizeof(talk) / sizeof(talk[0])) {
+		say(talk[k].line);
+		stage++;
+		return 1;
+	}
 	fprintf(stderr, "nn: %d checks, %d failed\n", checks, fails);
 	exit(fails ? 1 : 0);
 	return 0;

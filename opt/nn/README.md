@@ -52,6 +52,7 @@ action needs new training (below) and a new model file, not new firmware.
 | `nn -m MODEL [-w WORK]` | another model or work file (the work file only when the heap has no room for the rows) |
 | `nn` | the model, the last answer |
 | `nn -x [-y] WORDS...`, `nn -y` | also do it (above: Acting) |
+| `nn -i [-y]` | a chat: each line typed at this shell is a sentence for `nn -x` (`-y`: `nn -x -y`); `y` does what was asked, `n` drops it; `exit` or Ctrl-C leaves (LETS `shell_take()`; owner 2026-12-11) |
 | `/dev/nn WORDS...` | as `nn WORDS...` |
 | `write /dev/nn TEXT` | starts on TEXT (one write: one sentence; refused while one is worked out) |
 | read `/dev/nn` | nothing while it works, then the answer and `\n`; poll() says POLLIN when it is there |
