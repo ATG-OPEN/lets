@@ -25,6 +25,8 @@
 #include "../vfs/dev/ramdisk.h"
 #include "../lib/sha256.h"
 #include "../opt/fwup.h"
+#include "../vfs/tfs.h"
+#include "../vfs/dev/flash24.h"
 
 #include <setjmp.h>
 
@@ -736,6 +738,194 @@ static void power(void)
 	CHECK(ecc_twice == 0 && active_writes == 0);
 }
 
+/* ---- /boot on the chip: LETS flash24 (two pages, the newer header wins) + tfs, as the boards ----
+   (2026-12-11: a PDU24 found its /boot empty but for the recovery rc after updates and resets) */
+
+#define BOOT_AT (CARRY + CARRY_SIZE - 2u * PAGE) /* the carried range's last 2 pages, as the boards */
+
+uint32_t flash24_hw_read(uint32_t a)
+{
+	return fwup_hw_read(a);
+}
+
+int flash24_hw_erase(uint32_t a)
+{
+	return fwup_hw_erase(a);
+}
+
+int flash24_hw_program(uint32_t a, uint32_t w0, uint32_t w1)
+{
+	return fwup_hw_program(a, w0, w1);
+}
+
+static flash24_t bootdev;
+static int boot_formats;		/* /boot found unmountable and formatted (vfs_boot()) */
+static char rc2_text[560], man_text[506];
+
+static int put_file(tfs_t *fs, const char *name, const char *text, uint8_t extra)
+{
+	tfs_file_t f;
+
+	if (tfs_open(fs, &f, name, TFS_WRITE | TFS_CREATE | extra) < 0) {
+		return -1;
+	}
+	int n = tfs_write(&f, text, (unsigned)strlen(text));
+	return (tfs_close(&f) == 0 && n == (int)strlen(text)) ? 0 : -1;
+}
+
+static bool file_is(tfs_t *fs, const char *name, const char *text)
+{
+	tfs_file_t f;
+	char b[600];
+	int n;
+
+	if (tfs_open(fs, &f, name, 0) < 0) {
+		return false;
+	}
+	n = tfs_read(&f, b, sizeof(b));
+	tfs_close(&f);
+	return n == (int)strlen(text) && memcmp(b, text, (size_t)n) == 0;
+}
+
+/* vfs_boot(): /boot mounted, formatted when it does not mount, the recovery rc when none */
+static void boot_files(void)
+{
+	tfs_t fs;
+	tfs_file_t f;
+
+	flash24_init(&bootdev, BOOT_AT);
+	if (tfs_mount(&fs, &bootdev.blk) < 0) {
+		boot_formats++;
+		tfs_format(&bootdev.blk, 0, 0);
+		tfs_mount(&fs, &bootdev.blk);
+	}
+	if (tfs_open(&fs, &f, "rc", TFS_WRITE | TFS_CREATE | TFS_EXCL) == 0) {
+		tfs_write(&f, "ttyS1 -b 9600\nstd ttyS1\n", 24);
+		tfs_close(&f);
+	}
+}
+
+static bool boot_ok(int p)
+{
+	tfs_t fs;
+	int was = act;
+
+	act = p; /* read partition p as the active one */
+	flash24_init(&bootdev, BOOT_AT);
+	bool ok = tfs_mount(&fs, &bootdev.blk) == 0 && file_is(&fs, "rc2", rc2_text) &&
+		  file_is(&fs, "manifest", man_text);
+	act = was;
+	return ok;
+}
+
+/* a booted board: LETS as boot() and its /boot as vfs_boot(); 1: the power went meanwhile */
+static int boot_power(void)
+{
+	int j = setjmp(jb);
+
+	if (j != 0) {
+		return j;
+	}
+	boot();
+	boot_files();
+	return 0;
+}
+
+/* the factory: A, and a /boot as pack.py makes it (a formatted tfs, rc2 then manifest; no rc yet) */
+static void factory_boot(void)
+{
+	tfs_t fs;
+
+	factory(&A);
+	for (uint32_t a = BOOT_AT; a < BOOT_AT + 2u * PAGE; a += 2u) {
+		part[0][a / 2u] = BLANK;
+	}
+	memset(done[0], 0, sizeof(done[0]));
+	flash24_init(&bootdev, BOOT_AT);
+	tfs_format(&bootdev.blk, 0, 0);
+	tfs_mount(&fs, &bootdev.blk);
+	put_file(&fs, "rc2", rc2_text, 0);
+	put_file(&fs, "manifest", man_text, 0);
+	memcpy(carry_ref, &part[0][CARRY / 2u], sizeof(carry_ref));
+	ops = 0;
+	boot_formats = 0;
+}
+
+/* the PDU24's day with /boot as on the board: its first start (rc written), A -> B (trial,
+   confirmed), a start, B -> C, its start, a reset and a start; the power lost at each flash
+   operation of it all: /boot is never formatted, rc2 and manifest are always there */
+static void boot_power_loss(void)
+{
+	long total;
+	int lost = 0;
+
+	for (unsigned i = 0; i < sizeof(rc2_text) - 1u; i++) {
+		rc2_text[i] = (i % 60u == 59u) ? '\n' : (char)('a' + i % 26u);
+	}
+	for (unsigned i = 0; i < sizeof(man_text) - 1u; i++) {
+		man_text[i] = (i % 50u == 49u) ? '\n' : (char)('A' + i % 26u);
+	}
+
+	for (long n = 0;; n++) {
+		int r;
+
+		factory_boot();
+		power_at = n;
+		r = boot_power();
+		if (r == 0) {
+			r = update("update /mnt/b.img");
+		}
+		if (r == 2) {
+			r = boot_power();
+		}
+		if (r == 0) {
+			r = trial();
+			r = (r == 1) ? 1 : 0;
+		}
+		if (r == 0) {
+			chip_reset();
+			r = boot_power();
+		}
+		if (r == 0) {
+			r = update("update /mnt/c.img");
+		}
+		if (r == 2) {
+			r = boot_power();
+		}
+		if (r == 0) {
+			r = trial();
+			r = (r == 1) ? 1 : 0;
+		}
+		if (r == 0) {
+			chip_reset();
+			r = boot_power();
+		}
+		if (n == 0) {
+			total = ops;
+			CHECK(r == 0 && boot_formats == 0 && boot_ok(act));
+			printf("/boot: %ld flash operations in the day, a power loss in each\n", total);
+			continue;
+		}
+		if (r != 1) {
+			CHECK(n > total);
+			break;
+		}
+		lost++;
+		/* the power is back: two starts, then /boot as it was made */
+		power_at = 0;
+		chip_reset();
+		CHECK(boot_power() == 0);
+		chip_reset();
+		CHECK(boot_power() == 0);
+		if (boot_formats != 0 || !boot_ok(act)) {
+			printf("FAIL /boot after a power loss at flash operation %ld of %ld: %s\n", n, total,
+			       boot_formats ? "formatted" : "rc2/manifest wrong");
+			failures++;
+		}
+	}
+	printf("/boot: %d power losses, none formatted it\n", lost);
+}
+
 int main(void)
 {
 	CHECK(ramdisk_init(&disk, disk_mem, sizeof(disk_mem)) == 0);
@@ -752,6 +942,9 @@ int main(void)
 	exhausted();
 	moved();
 	power();
+	file("/mnt/b.img", buf_b, len_b);
+	file("/mnt/c.img", buf_c, len_c);
+	boot_power_loss();
 
 	if (failures) {
 		printf("test_fwup: %d failures\n", failures);

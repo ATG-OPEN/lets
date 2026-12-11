@@ -149,17 +149,17 @@ build/test_ft_nohmac: tests/test_ft.c $(VFS) $(FT) lib/ft.h lib/sha256.h build/f
 	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DTEST_NO_HMAC tests/test_ft.c $(VFS) $(FT) build/ft_pipe.o -o $@
 # firmware update (opt/fwup.c) on a model of a dual partition PIC24FJ: images, /dev/fw, the
 # trial and its confirmation, a power loss in every flash operation
-build/test_fwup: tests/test_fwup.c opt/fwup.c opt/fwup.h lib/sha256.c lib/sha256.h $(VFS) | build
-	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) tests/test_fwup.c opt/fwup.c lib/sha256.c $(VFS) -o $@
+build/test_fwup: tests/test_fwup.c opt/fwup.c opt/fwup.h lib/sha256.c lib/sha256.h vfs/dev/flash24.c $(VFS) | build
+	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) tests/test_fwup.c opt/fwup.c lib/sha256.c vfs/dev/flash24.c $(VFS) -o $@
 
 # the independent tester's attacks on the same model (segments past the partition, header fuzz,
 # power loss in a second update, a stale /dev/fw, two writers)
-build/test_fwup_attack: tests/test_fwup_attack.c tests/test_fwup.c opt/fwup.c opt/fwup.h lib/sha256.c lib/sha256.h $(VFS) | build
-	$(CC) $(CFLAGS) -w $(SAN) $(PRELUDE) tests/test_fwup_attack.c opt/fwup.c lib/sha256.c $(VFS) -o $@
+build/test_fwup_attack: tests/test_fwup_attack.c tests/test_fwup.c opt/fwup.c opt/fwup.h lib/sha256.c lib/sha256.h vfs/dev/flash24.c $(VFS) | build
+	$(CC) $(CFLAGS) -w $(SAN) $(PRELUDE) tests/test_fwup_attack.c opt/fwup.c lib/sha256.c vfs/dev/flash24.c $(VFS) -o $@
 
 # ft into /dev/fw: an image streamed by ft (a device node: in place, no temporary file) and updated
-build/test_ft_fw: tests/test_ft_fw.c tests/test_fwup.c opt/fwup.c opt/fwup.h $(VFS) $(FT) lib/ft.h lib/sha256.h | build
-	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DSHELL_PASSWORD_HMAC=1 tests/test_ft_fw.c opt/fwup.c $(VFS) $(FT) -o $@
+build/test_ft_fw: tests/test_ft_fw.c tests/test_fwup.c opt/fwup.c opt/fwup.h vfs/dev/flash24.c $(VFS) $(FT) lib/ft.h lib/sha256.h | build
+	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -DSHELL_PASSWORD_HMAC=1 tests/test_ft_fw.c opt/fwup.c vfs/dev/flash24.c $(VFS) $(FT) -o $@
 
 # nn (opt/nn): plain words to a command on the kernel (/opt/nn, /dev/nn, nn -x) with the model
 # opt/nn/train/nn.bin; nn-host and the answers the model must give (opt/nn/test/answers.sh)
