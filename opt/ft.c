@@ -44,6 +44,7 @@
 #include <lets-app.h>
 
 #include "../bin/shell.h"
+#include "../kernel/task.h"
 #include "../lib/byte8.h"
 #include "../lib/ft.h"
 
@@ -134,10 +135,16 @@ static int ftd_entry(void *ctx, const char *dir, uint16_t index, uint8_t *kind, 
 
 static int ftd_read(void *ctx, const char *path, uint32_t offset, void *buf, unsigned int n)
 {
-	int fd = open(path, O_RDONLY, 0);
+	int fd;
 	int got = 0;
 
 	(void)ctx;
+
+	/* CLOSE reads the whole temporary file back for its CRC in ONE call: 121 KB on a DiRo6's
+	   SST25 took longer than its watchdog's 2 s ("hang: ft", 2026-12-11). Each piece says the
+	   call is busy, not hung (LETS_WDT_BUSY_MS still bounds the whole call) */
+	task_busy();
+	fd = open(path, O_RDONLY, 0);
 
 	if (fd < 0) {
 		return -1;
