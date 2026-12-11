@@ -28,6 +28,8 @@
 
 #include <setjmp.h>
 
+int lets_version_show(void); /* opt/fwup.c, for `uname` */
+
 ALLOC_INIT_HEAP(16384);
 
 static int failures;
@@ -186,6 +188,7 @@ typedef struct {
 	uint32_t data[3][4096];
 	uint8_t hdr[FWUP_HEADER];
 	uint32_t chip, span, flags;
+	uint32_t info, carry, carry_size; /* flags FWUP_FLAG_LAYOUT: the image's own layout */
 } img_t;
 
 static void put32(uint8_t *p, uint32_t v)
@@ -244,6 +247,14 @@ static uint32_t img_file(img_t *m, uint8_t *out)
 	put32(h + 16, m->span);
 	put32(h + 20, img_length(m));
 	h[24] = (uint8_t)m->count;
+	if (m->flags & FWUP_FLAG_LAYOUT) {
+		h[26] = (uint8_t)(m->info / PAGE);
+		h[27] = (uint8_t)(m->info / PAGE >> 8);
+		h[28] = (uint8_t)(m->carry / PAGE);
+		h[29] = (uint8_t)(m->carry / PAGE >> 8);
+		h[30] = (uint8_t)(m->carry_size / PAGE);
+		h[31] = (uint8_t)(m->carry_size / PAGE >> 8);
+	}
 	strcpy((char *)h + 64, m->version);
 	for (unsigned s = 0; s < m->count; s++) {
 		put32(h + 128 + 8 * s, m->addr[s]);
@@ -275,8 +286,10 @@ static bool img_in(int p, const img_t *m)
 			}
 		}
 	}
+	uint32_t info = (m->flags & FWUP_FLAG_LAYOUT) ? m->info : INFO;
+
 	for (unsigned i = 0; i < FWUP_HEADER; i++) {
-		if ((uint8_t)(part[p][INFO / 2u + i / 3u] >> (8u * (i % 3u))) != m->hdr[i]) {
+		if ((uint8_t)(part[p][info / 2u + i / 3u] >> (8u * (i % 3u))) != m->hdr[i]) {
 			return false;
 		}
 	}
@@ -333,7 +346,7 @@ static uint64_t fake_clock(void)
 
 static uint8_t disk_mem[262144];
 static ramdisk_t disk;
-static const fwup_layout_t layout = {INFO, CARRY, CARRY_SIZE, FWUP_CONFIRM_S};
+static fwup_layout_t layout = {INFO, CARRY, CARRY_SIZE, FWUP_CONFIRM_S}; /* the firmware's */
 
 /* a reset: what the RAM held is gone (the test's heap given back), the flash stays */
 static size_t heap_free;
@@ -578,6 +591,86 @@ static void dev_fw(void)
 	CHECK(ecc_twice == 0 && active_writes == 0);
 }
 
+/* an image that moves the layout (flags bit 1): /user grows 16 pages down into the old code and
+   the info page moves below it. The running firmware writes the header where the image says,
+   copies the pages it carries itself, erases the new ones (old code there), and the new
+   firmware (its own layout) takes the next update the same way */
+#define INFO2	    (INFO - 0x8000u)
+#define CARRY2	    (CARRY - 0x8000u)
+#define CARRY2_SIZE (CARRY_SIZE + 0x8000u)
+
+static void moved(void)
+{
+	img_t m, e;
+	uint32_t n;
+
+	img_make(&m, "test moved", 11);
+	m.flags = FWUP_FLAG_DUAL | FWUP_FLAG_LAYOUT;
+	m.info = INFO2;
+	m.carry = CARRY2;
+	m.carry_size = CARRY2_SIZE;
+
+	/* refused: a segment in the new carried range, the info page in it, no carried range */
+	factory(&A);
+	boot();
+	m.addr[1] = CARRY2 + 0x1000u;
+	n = img_file(&m, buf_x);
+	file("/mnt/x.img", buf_x, n);
+	CHECK(update("update /mnt/x.img") == 0 && ops == 0);
+	m.addr[1] = 0x3000u;
+	m.info = CARRY2 + PAGE;
+	n = img_file(&m, buf_x);
+	file("/mnt/x.img", buf_x, n);
+	CHECK(update("update /mnt/x.img") == 0 && ops == 0);
+	m.info = INFO2;
+	m.carry_size = 0;
+	n = img_file(&m, buf_x);
+	file("/mnt/x.img", buf_x, n);
+	CHECK(update("update /mnt/x.img") == 0 && ops == 0);
+	m.carry_size = CARRY2_SIZE;
+
+	/* the old firmware's code where the new /user goes, in both partitions */
+	factory(&A);
+	rnd = 5;
+	for (uint32_t a = CARRY2; a < INFO; a += 2u) {
+		part[0][a / 2u] = rand24();
+		part[1][a / 2u] = rand24();
+	}
+	boot();
+	n = img_file(&m, buf_x);
+	file("/mnt/m.img", buf_x, n);
+	CHECK(update("update /mnt/m.img") == 2);
+	CHECK(act == 1 && img_in(1, &m) && carried(1) && img_in(0, &A));
+	for (uint32_t a = CARRY2; a < CARRY; a += 2u) {
+		if (part[1][a / 2u] != BLANK) {
+			CHECK(part[1][a / 2u] == BLANK); /* the new /user pages and the old info page */
+			break;
+		}
+	}
+
+	/* the new firmware runs with its layout: confirmed, shown, and the next update */
+	layout.info = INFO2;
+	layout.carry = CARRY2;
+	layout.carry_size = CARRY2_SIZE;
+	boot();
+	CHECK(trial() > 0 && seq_of(1) == 0xFFD);
+	CHECK(system("update -s") == 0);
+	CHECK(lets_version_show() == 0); /* "test moved", from its moved info page */
+	img_make(&e, "test moved 2", 12);
+	e.flags = m.flags;
+	e.info = INFO2;
+	e.carry = CARRY2;
+	e.carry_size = CARRY2_SIZE;
+	n = img_file(&e, buf_x);
+	file("/mnt/e.img", buf_x, n);
+	CHECK(update("update /mnt/e.img") == 2 && act == 0 && img_in(0, &e) && carried(0));
+	CHECK(fwup_hw_read(INFO) == BLANK); /* A's header: its page is /user now */
+	CHECK(ecc_twice == 0 && active_writes == 0);
+	layout.info = INFO;
+	layout.carry = CARRY;
+	layout.carry_size = CARRY_SIZE;
+}
+
 /* the boot sequence used up: no update below 0 */
 static void exhausted(void)
 {
@@ -657,6 +750,7 @@ int main(void)
 	from_file();
 	dev_fw();
 	exhausted();
+	moved();
 	power();
 
 	if (failures) {

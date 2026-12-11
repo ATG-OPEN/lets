@@ -111,7 +111,7 @@ static unsigned int help_file(help_t *h, char *piece, unsigned int max)
 	char in[32];
 	unsigned int n = 0, scanned = 0;
 	int fd = open(VFS_HELP_FILE, O_RDONLY, 0);
-	int got;
+	int got = 1; /* no read yet (max 0): not the end */
 
 	if (fd < 0 || lseek(fd, (off_t)h->at, SEEK_SET) != (off_t)h->at) {
 		if (fd >= 0) {

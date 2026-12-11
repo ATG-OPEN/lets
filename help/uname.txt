@@ -1,0 +1,15 @@
+uname - the running firmware's name and version
+usage: uname
+result: 0; -1 not known
+
+DESCRIPTION
+  Prints the version text the firmware was built with, as `update -s` shows it for each
+  partition: e.g. "pic24m-universal 1.2". GA606 boards read it from the running image's header
+  (the info page that `update` or the PICkit hex wrote); the DiRo6 from its build.
+
+EXAMPLES
+  $ uname
+  pic24m-universal 1.2
+
+ERRORS
+  unknown       no image header (a build hex loaded by hand, not a device or update image)

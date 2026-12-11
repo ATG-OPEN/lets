@@ -804,6 +804,27 @@ static void bin_prompt(void)
 int bin_help(void *args, int argc, char *argv[]); /* help.c */
 int bin_desc(void *args, int argc, char *argv[]); /* help.c */
 
+/* `uname`: the running firmware's name and version. The board says it (its build's version
+   text, or the image header that `update` kept: opt/fwup.c), else "unknown". */
+int __attribute__((weak)) lets_version_show(void)
+{
+	return -1;
+}
+
+static int bin_uname(void *args, int argc, char *argv[])
+{
+	(void)args;
+	if (argc > 1) {
+		printf("usage: uname\n");
+		return -1;
+	}
+	if (lets_version_show() < 0) {
+		printf("unknown\n");
+		return -1;
+	}
+	return 0;
+}
+
 const vfs_command_t vfs_commands[] = {
 	{"cat", bin_cat},	{"cd", bin_cd},
 #if BIN_DATE
@@ -828,6 +849,7 @@ const vfs_command_t vfs_commands[] = {
 #endif
 	{"pwd", bin_pwd},
 	{"reboot", reboot_execute},	{"rm", bin_rm},
+	{"uname", bin_uname},
 	{"std", vfs_std_execute}, {"sync", bin_sync},
 #ifndef VFS_NO_REDIRECT
 	{"shell", shell_start},

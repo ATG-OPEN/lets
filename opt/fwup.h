@@ -37,7 +37,9 @@
  * | 16 | 4 | partition span the image is for, program addresses (0x56000) |
  * | 20 | 4 | payload bytes |
  * | 24 | 2 | segments (1..16) |
- * | 26 | 6 | 0 |
+ * | 26 | 2 | flag bit 1: the image's info page, in erase pages (its layout), else 0 |
+ * | 28 | 2 | flag bit 1: the first carried page, in erase pages, else 0 |
+ * | 30 | 2 | flag bit 1: the carried pages, else 0 |
  * | 32 | 32 | SHA-256 of the header (this field 0) and the payload |
  * | 64 | 64 | version text, 0-terminated |
  * | 128 | 128 | 16 segments: program address (u32, a multiple of 4), instructions (u32, even) |
@@ -46,6 +48,14 @@
  * 16-23). What no segment covers is erased flash (0xFFFFFF). Segments are ascending, inside the
  * partition, and stay out of the board's info page, its carried range and the boot sequence
  * word (FBTSEQ, which must be erased in the image).
+ *
+ * The layout (flags bit 1, since 2026-12-11): an image may say where ITS info page and carried
+ * range are, so the next firmware can move them (the code / files boundary) with `update` alone:
+ * the running firmware writes the header at the image's info page, keeps the image's segments
+ * out of the image's info page and carried range, and fills the image's carried range: a page
+ * also carried by the running firmware is copied, any other page is erased. Carried pages the
+ * image drops are left (their files are gone for the new firmware). Without bit 1 the board's
+ * own layout (fwup_layout_t) is used, as before. tools: drn-boards/tools/fwimg.py always sets it.
  */
 
 #ifndef LETS_FWUP_H
@@ -60,6 +70,7 @@
 #define FWUP_SEGMENTS	  16u	       /**< Segments in a header at most. */
 #define FWUP_VERSION	  64u	       /**< Version text bytes, the 0 included. */
 #define FWUP_FLAG_DUAL	  1ul	       /**< flags: built for dual partition mode. */
+#define FWUP_FLAG_LAYOUT  2ul	       /**< flags: the header gives its info page and carried range. */
 #define FWUP_SEQ_FIRST	  0xFFEu       /**< Boot sequence number of a first confirmation. */
 #define FWUP_INFO_WORDS	  86u	       /**< Instructions the header takes in the info page (3 B each). */
 

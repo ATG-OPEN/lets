@@ -32,6 +32,7 @@
 #define FW_SHA_OFF 32u	/* the SHA-256 in the header */
 #define FW_VER_OFF 64u	/* the version text */
 #define FW_SEG_OFF 128u /* the segments */
+#define FW_NONE	   0xFFFFFFFFul /* no such page */
 
 /* job steps (fwup_t.step) */
 enum { FW_STREAM, FW_CHECK, FW_WRITE, FW_VERIFY, FW_CARRY, FW_SWAP, FW_GO };
@@ -191,11 +192,68 @@ static bool fw_overlaps(uint32_t a, uint32_t end, uint32_t b, uint32_t size)
 	return size > 0u && a < b + size && b < end;
 }
 
+static void fw_bytes(uint32_t addr, uint32_t off, uint8_t *b, unsigned n);
+
+/* where an image keeps its header and its files: what its header says (flags bit 1, fwup.h),
+   else the running firmware's own layout */
+typedef struct {
+	uint32_t info, carry, size;
+} fw_where_t;
+
+static void fw_where(const uint8_t *h, fw_where_t *w)
+{
+	if (le32(h + 12) & FWUP_FLAG_LAYOUT) {
+		w->info = (uint32_t)le16(h + 26) * fw_chip.page;
+		w->carry = (uint32_t)le16(h + 28) * fw_chip.page;
+		w->size = (uint32_t)le16(h + 30) * fw_chip.page;
+	} else {
+		w->info = fw_layout->info;
+		w->carry = fw_layout->carry;
+		w->size = fw_layout->carry_size;
+	}
+}
+
+/* is the header at @a (in the partition at @base) the one of the image there: an image that
+   gives its layout names its own page; one that doesn't sits in the board's info page */
+static bool fw_info_here(uint32_t base, uint32_t a)
+{
+	uint8_t h[32];
+
+	fw_bytes(base + a, 0, h, sizeof(h));
+	if (le32(h) != FWUP_MAGIC) {
+		return false;
+	}
+
+	if (!(le32(h + 12) & FWUP_FLAG_LAYOUT)) {
+		return a == fw_layout->info;
+	}
+
+	return (uint32_t)le16(h + 26) * fw_chip.page == a;
+}
+
+/* the info page of the image in the partition at @base (0 or fw_chip.other), FW_NONE: none.
+   The board's own first, else every page (an image whose layout moved it) */
+static uint32_t fw_info_of(uint32_t base)
+{
+	if (fw_info_here(base, fw_layout->info)) {
+		return fw_layout->info;
+	}
+
+	for (uint32_t a = 0; a < fw_chip.span; a += fw_chip.page) {
+		if (a != fw_layout->info && fw_info_here(base, a)) {
+			return a;
+		}
+	}
+
+	return FW_NONE;
+}
+
 /* a header this chip and board take: 0, or an errno with @why */
 static int fw_check(const uint8_t *h, const char **why)
 {
-	uint32_t length = 0, end = 0;
+	uint32_t length = 0, end = 0, seq_page;
 	unsigned count = le16(h + 24);
+	fw_where_t w;
 
 	if (le32(h) != FWUP_MAGIC || le16(h + 4) != FWUP_FORMAT || le16(h + 6) != FWUP_HEADER) {
 		*why = "not a firmware image";
@@ -213,6 +271,18 @@ static int fw_check(const uint8_t *h, const char **why)
 		return EINVAL;
 	}
 
+	/* its layout: the info page and the carried range inside the partition, apart, and both
+	   off the boot sequence word's page */
+	fw_where(h, &w);
+	seq_page = fw_chip.seq - fw_chip.seq % fw_chip.page;
+	if (w.info >= fw_chip.span || w.carry > fw_chip.span || w.size > fw_chip.span - w.carry ||
+	    w.info == seq_page || fw_overlaps(seq_page, seq_page + fw_chip.page, w.carry, w.size) ||
+	    fw_overlaps(w.info, w.info + fw_chip.page, w.carry, w.size) ||
+	    (w.size == 0u && (le32(h + 12) & FWUP_FLAG_LAYOUT))) {
+		*why = "a bad layout in the header";
+		return EINVAL;
+	}
+
 	for (unsigned i = 0; i < count; i++) {
 		uint32_t a = seg_addr(h, i), c = seg_count(h, i);
 
@@ -226,8 +296,7 @@ static int fw_check(const uint8_t *h, const char **why)
 
 		end = a + 2u * c;
 
-		if (fw_overlaps(a, end, fw_layout->info, fw_chip.page) ||
-		    fw_overlaps(a, end, fw_layout->carry, fw_layout->carry_size)) {
+		if (fw_overlaps(a, end, w.info, fw_chip.page) || fw_overlaps(a, end, w.carry, w.size)) {
 			*why = "a segment over the info page or /boot and /cfg";
 			return EINVAL;
 		}
@@ -340,7 +409,14 @@ static int fw_start(fwup_t *f)
 		return -e;
 	}
 
-	if (fw_page(f, fw_layout->info) < 0 || fw_page(f, fw_chip.seq) < 0) {
+	/* the image's info page, the board's, and wherever the image there now keeps its header:
+	   one header in a partition, the new one */
+	fw_where_t w;
+	uint32_t old = fw_info_of(fw_chip.other);
+
+	fw_where(f->hdr, &w);
+	if (fw_page(f, w.info) < 0 || fw_page(f, fw_layout->info) < 0 ||
+	    (old != FW_NONE && fw_page(f, old) < 0) || fw_page(f, fw_chip.seq) < 0) {
 		return -EIO;
 	}
 
@@ -355,7 +431,9 @@ static int fw_start(fwup_t *f)
 static int fw_finish(fwup_t *f)
 {
 	uint8_t b[6];
+	fw_where_t w;
 
+	fw_where(f->hdr, &w);
 	if (!fw_sha_ok(f)) {
 		printf("update: SHA-256 does not match: the image is damaged\n");
 		return -EIO;
@@ -370,7 +448,7 @@ static int fw_finish(fwup_t *f)
 
 		uint32_t w0 = le24(b), w1 = le24(b + 3);
 
-		if (fw_put(f, fw_layout->info + 2u * i, w0, w1) < 0) {
+		if (fw_put(f, w.info + 2u * i, w0, w1) < 0) {
 			return -EIO;
 		}
 	}
@@ -505,7 +583,7 @@ static int fw_write(void *args, void *buffer, unsigned int length)
 /* the image in the inactive partition, as it was written: header, payload */
 static int fw_read(void *args, void *buffer, unsigned int length)
 {
-	uint32_t base = fw_chip.other + fw_layout->info;
+	uint32_t base, info;
 	uint8_t h[28], *b = buffer;
 	unsigned k = 0;
 
@@ -513,6 +591,12 @@ static int fw_read(void *args, void *buffer, unsigned int length)
 		errno = EBUSY;
 		return -1;
 	}
+
+	info = fw_info_of(fw_chip.other);
+	if (info == FW_NONE) {
+		return 0; /* no image there */
+	}
+	base = fw_chip.other + info;
 
 	fw_bytes(base, 0, h, sizeof(h));
 	if (le32(h) != FWUP_MAGIC || le16(h + 24) > FWUP_SEGMENTS) {
@@ -618,6 +702,28 @@ static bool fw_same(uint32_t a, uint32_t at)
 }
 
 /* the page at @a copied from the active partition to the inactive one, unless the same */
+static int fw_carry_page(uint32_t a);
+
+/* page @a of the new firmware's carried range: copied when the running firmware carries it
+   too, else erased (what the running one keeps there is no file of the new one) */
+static int fw_carry_to(uint32_t a)
+{
+	uint32_t at = fw_chip.other + a;
+
+	if (a >= fw_layout->carry && a - fw_layout->carry < fw_layout->carry_size) {
+		return fw_carry_page(a);
+	}
+
+	for (uint32_t i = 0; i < fw_chip.page; i += 2u) {
+		if (fwup_hw_read(at + i) != FW_BLANK) {
+			task_busy();
+			return fwup_hw_erase(at) < 0 ? -1 : 1;
+		}
+	}
+
+	return 0;
+}
+
 static int fw_carry_page(uint32_t a)
 {
 	uint32_t at = fw_chip.other + a, i;
@@ -647,6 +753,7 @@ static int fw_job(void *arg, uint64_t now)
 {
 	fwup_t *f = arg;
 	uint32_t total = FWUP_HEADER + le32(f->hdr + 20);
+	fw_where_t where;
 	int r;
 
 	switch (f->step) {
@@ -721,8 +828,12 @@ static int fw_job(void *arg, uint64_t now)
 		if (f->at == 0u) {
 			const char *why;
 
-			fw_bytes(fw_chip.other + fw_layout->info, 0, f->hdr, FWUP_HEADER);
-			if (le32(f->hdr) != FWUP_MAGIC) {
+			uint32_t info = fw_info_of(fw_chip.other);
+
+			if (info != FW_NONE) {
+				fw_bytes(fw_chip.other + info, 0, f->hdr, FWUP_HEADER);
+			}
+			if (info == FW_NONE || le32(f->hdr) != FWUP_MAGIC) {
 				return fw_fail(f, "no image in /dev/fw");
 			}
 			if (fw_check(f->hdr, &why) != 0) {
@@ -759,8 +870,9 @@ static int fw_job(void *arg, uint64_t now)
 		return 0;
 
 	case FW_CARRY: /* /boot, /cfg: a page a call */
-		if (f->at < fw_layout->carry_size) {
-			if (fw_carry_page(fw_layout->carry + f->at) < 0) {
+		fw_where(f->hdr, &where);
+		if (f->at < where.size) {
+			if (fw_carry_to(where.carry + f->at) < 0) {
 				return fw_fail(f, "copying /boot and /cfg failed");
 			}
 			f->at += fw_chip.page;
@@ -772,8 +884,9 @@ static int fw_job(void *arg, uint64_t now)
 
 	case FW_SWAP: /* what changed in /boot and /cfg meanwhile, then the swap: one call */
 		vfs_sync();
-		for (uint32_t a = 0; a < fw_layout->carry_size; a += fw_chip.page) {
-			if (fw_carry_page(fw_layout->carry + a) < 0) {
+		fw_where(f->hdr, &where);
+		for (uint32_t a = 0; a < where.size; a += fw_chip.page) {
+			if (fw_carry_to(where.carry + a) < 0) {
 				return fw_fail(f, "copying /boot and /cfg failed");
 			}
 		}
@@ -895,16 +1008,33 @@ static void fw_show(const char *name, uint32_t base)
 		printf("%s", fw_seq_blank(base) ? "none" : "bad"); /* a literal format: smart-io */
 	}
 
-	fw_bytes(base + fw_layout->info, 0, h, sizeof(h));
-	if (le32(h) != FWUP_MAGIC) {
+	uint32_t info = fw_info_of(base);
+
+	if (info == FW_NONE) {
 		printf(", no image header\n");
 		return;
 	}
 
-	fw_bytes(base + fw_layout->info, FW_VER_OFF, (uint8_t *)v, sizeof(v) - 1u);
+	fw_bytes(base + info, 0, h, sizeof(h));
+	fw_bytes(base + info, FW_VER_OFF, (uint8_t *)v, sizeof(v) - 1u);
 	v[sizeof(v) - 1u] = 0;
 	printf(", \"%s\", sha256 %02x%02x%02x%02x..\n", v, h[FW_SHA_OFF], h[FW_SHA_OFF + 1],
 	       h[FW_SHA_OFF + 2], h[FW_SHA_OFF + 3]);
+}
+
+/* `uname` (bin/bin.c): the version text of the running image's header */
+int lets_version_show(void)
+{
+	char v[FWUP_VERSION];
+	uint32_t info = fw_dual ? fw_info_of(0) : FW_NONE;
+
+	if (info == FW_NONE) {
+		return -1;
+	}
+	fw_bytes(info, FW_VER_OFF, (uint8_t *)v, sizeof(v) - 1u);
+	v[sizeof(v) - 1u] = 0;
+	printf("%s\n", v);
+	return 0;
 }
 
 static int fw_status(void)
