@@ -418,7 +418,7 @@ static int nn_command(void *args, int argc, char *argv[])
 				printf("usage: nn -i [-y]\n");
 				return -1;
 			}
-			if (shell_take(yes ? chat_yes : chat_ask, yes ? "nn -y> " : "nn> ") < 0) {
+			if (shell_take(yes ? chat_yes : chat_ask, yes ? "nn -y$ " : "nn$ ") < 0) {
 				printf("nn -i: only typed at a shell\n");
 				return -1;
 			}

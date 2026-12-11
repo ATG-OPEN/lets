@@ -119,20 +119,20 @@ EXAMPLES
   Chat (nn -i: asks first; nn -i -y: does at once):
   $ nn -i
   nn: chat, each sentence asked first (y does it, n drops it); exit or Ctrl-C leaves
-  nn> turn on channel 1
+  nn$ turn on channel 1
   on channel1   (560 ms)
   nn: ch1en 1 ? (nn -y does it)
-  nn> y
+  nn$ y
   ch1en 1.00 (was 0.00)
-  nn> give me voltage
+  nn$ give me voltage
   get voltage   (430 ms)
   vout 23.55
-  nn> exit
+  nn$ exit
   nn: chat ended
 
 CHAT
   nn -i takes the lines typed at this shell (the console, drn-sh, netsh) until "exit" ("quit",
-  "q") or Ctrl-C; the prompt is "nn> " ("nn -y> " with -y). Each line is a sentence for nn -x
+  "q"), Ctrl-C or logout; the prompt is "nn$ " ("nn -y$ " with -y). Each line is a sentence for nn -x
   (with -y: nn -x -y); "y" / "yes" does what was asked, "n" / "no" drops it. Get, list and
   cancel are done at once in both. Not from a script (nn -i: only typed at a shell).
 

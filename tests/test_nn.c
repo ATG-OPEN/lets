@@ -346,32 +346,37 @@ static int checks_task(void *arg, uint64_t now)
 	static const struct {
 		const char *line, *prompt, *wrote;
 	} talk[] = {
-		{"nn -i\n", "nn> ", "nn: chat, each sentence asked first"},
-		{"turn off channel 4\n", "nn> ", "ch4en 0 ? (nn -y does it)"},     /* asked: not done */
-		{"y\n", "nn> ", "ch4en 0.00 (was 1.00)"},
-		{"switch channel 4 on\n", "nn> ", "ch4en 1 ?"},
-		{"n\n", "nn> ", "nn: dropped"},
-		{"give me voltage\n", "nn> ", "vout 6.00"},
-		{"-v hello\n", "nn> ", "a sentence, not an option"},
+		{"nn -i\n", "nn$ ", "nn: chat, each sentence asked first"},
+		{"turn off channel 4\n", "nn$ ", "ch4en 0 ? (nn -y does it)"},     /* asked: not done */
+		{"y\n", "nn$ ", "ch4en 0.00 (was 1.00)"},
+		{"switch channel 4 on\n", "nn$ ", "ch4en 1 ?"},
+		{"n\n", "nn$ ", "nn: dropped"},
+		{"give me voltage\n", "nn$ ", "vout 6.00"},
+		{"-v hello\n", "nn$ ", "a sentence, not an option"},
 		{"exit\n", "/$ ", "nn: chat ended"},
 		{"echo back\n", "/$ ", "back"},                                  /* the shell's again */
-		{"nn -i -y\n", "nn -y> ", "done at once"},
-		{"turn on channel 3\n", "nn -y> ", "ch3en 1.00 (was 0.00)"},
+		{"nn -i -y\n", "nn -y$ ", "done at once"},
+		{"turn on channel 3\n", "nn -y$ ", "ch3en 1.00 (was 0.00)"},
 		{"\x03", "/$ ", ""},                                              /* Ctrl-C leaves */
 		{"echo again\n", "/$ ", "again"},
-		/* a terminal (shell -t, the console): keys, echo, Enter "\r", Ctrl-C at the prompt */
+		/* logout typed in a chat logs out (the shell's own word): the next login gets the shell */
+		{"nn -i\n", "nn$ ", "asked first"},
 		{"logout\n", "", ""},
+		{"123456\n", "/$ ", ""},
+		{"echo shell\n", "/$ ", "shell"},
+		/* a terminal (shell -t, the console): keys, echo, Enter "\r", Ctrl-C at the prompt */
+		{"\001", "", ""},                                                /* the terminal from here */
 		{"", "/$ ", ""},
-		{"nn -i\r", "nn> ", "each sentence asked first"},
-		{"give me voltage\r", "nn> ", "vout 6.00"},
-		{"turn channel 3 off\r", "nn> ", "ch3en 0 ?"},
-		{"yes\r", "nn> ", "ch3en 0.00 (was 1.00)"},
+		{"nn -i\r", "nn$ ", "each sentence asked first"},
+		{"give me voltage\r", "nn$ ", "vout 6.00"},
+		{"turn channel 3 off\r", "nn$ ", "ch3en 0 ?"},
+		{"yes\r", "nn$ ", "ch3en 0.00 (was 1.00)"},
 		{"\x03", "/$ ", "^C"},
 		{"echo t\r", "/$ ", "t"},
 	};
 	unsigned k = (unsigned)stage - 5;      /* talk[k - 1] was said */
 
-	if (k > 0 && strcmp(talk[k - 1].line, "logout\n") == 0) {
+	if (k > 0 && strcmp(talk[k - 1].line, "\001") == 0) {
 		/* the link shell is done with; a terminal shell from here */
 		io = &term_io;
 		CHECK(system("shell -t < /dev/tt > /dev/tt") == 0);
@@ -399,7 +404,7 @@ static int checks_task(void *arg, uint64_t now)
 			CHECK(vals[3] == 0.0f);
 		if (k == 11)
 			CHECK(vals[2] == 1.0f);
-		if (k == 19)
+		if (k == 23)
 			CHECK(vals[2] == 0.0f);
 	}
 	if (k < sizeof(talk) / sizeof(talk[0])) {

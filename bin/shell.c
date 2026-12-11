@@ -339,6 +339,7 @@ static void shell_link_keys(void)
 		}
 		shell->overlong = false;
 		shell->granted = 0;
+		shell->take = NULL; /* the old party's mode (nn -i) goes with it */
 		shell_wait_stop(false);
 		return;
 	}
@@ -496,6 +497,12 @@ static bool shell_locked(void)
 
 	shell_asking = (shell->granted == 0);
 
+	/* a locked shell (a new party, logout) has no mode: a shell_take() of the last party ends,
+	   so the next one logs in to the shell, not into `nn -i` */
+	if (shell_asking) {
+		shell->take = NULL;
+	}
+
 	return shell_asking;
 }
 
@@ -549,6 +556,11 @@ static bool shell_background(char *command)
 static void shell_run(char *line)
 {
 	shell_typed = shell;
+
+	/* `logout` is the shell's own word, also in a mode: it ends the mode and logs out */
+	if (shell->take != NULL && strcmp(line, "logout") == 0) {
+		shell->take = NULL;
+	}
 
 	if (shell->take != NULL) {
 		/* a program took the lines (shell_take()): the whole line is its, no ';' or '&' */
