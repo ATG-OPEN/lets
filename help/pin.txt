@@ -1,8 +1,8 @@
 pin - make a pin a named I/O node, or list them
 usage: pin NAME PIN in [pu|pd] | out [0|1] [od] | adc [K [OFFSET]]
        pin NAME PIN rms [MS [K]] | pwm HZ | bus N [VALUE] [od]
-       pin
-  NAME  /dev/NAME, 1-11 chars   PIN  RE0, rb10   (no words: the list)
+       pin NAME PIN bus N in [pu|pd];   pin  (the list)
+  NAME  /dev/NAME, 1-11 chars   PIN  RE0, rb10
 result: 0; -1 refused: pin NAME: WHY
 
 DESCRIPTION
@@ -38,14 +38,20 @@ OPTIONS
                   0 at the start. Value: the duty 0..1 (write 0.25: 25 %; <= 0 off, >= 1 on),
                   in steps of 1/1000. At most 2 PWM points (OC1, OC2).
     bus N [VALUE] [od]
-                  N pins (1..16) from PIN up on one port as one output: value 0..2^N-1,
+                  N pins (1..15) from PIN up on one port as one output: value 0..2^N-1,
                   written in one latch write (all pins change together); VALUE the first
                   value (0 when left out), od open drain. A write is cut to N bits (< 0: 0).
+    bus N in [pu|pd]
+                  the same N pins as one input: value 0..2^N-1, the pins' levels from one
+                  read of the port (all read together); pu/pd on every pin. Read only: a
+                  write is refused, as for in. No VALUE or od with in; pu/pd only with in.
+                  Refused on a board whose port does not know an input bus (its pins would
+                  be set up as outputs).
     (none)        the list (OUTPUT)
     -h, -help     prints the usage line, result 0; any other word starting with '-'
                   prints it too, result -1:
                   pin NAME PIN in [pu|pd] | out [0|1] [od] | adc [K [OFF]] | rms [MS [K]] |
-                  pwm HZ | bus N [V] [od]; pin      (one line)
+                  pwm HZ | bus N [V] [od] | bus N in [pu|pd]; pin      (one line)
 
 OUTPUT
     The list, one point a line:
@@ -53,7 +59,7 @@ OUTPUT
     NAME left-aligned in 15 places, PIN (RE0) in 5, MODE in 3, then by mode:
         in   [pu|pd]                    out  0|1 [od] (the first value given)
         adc  ANn k K off OFFSET         rms  ANn MS ms k K
-        pwm  OCu RPn HZ Hz              bus  N pins [od]
+        pwm  OCu RPn HZ Hz              bus  N pins [od] | N pins in [pu|pd]
     then " = " and the value read now (%g: up to 6 digits). ANn is the ADC channel, OCu the
     PWM unit, RPn the remappable pin number.
     Making a point prints nothing when it succeeds.
@@ -65,6 +71,7 @@ EXAMPLES
     $ pin fan RB6 pwm 1000
     $ pin pe RE2 bus 3 5
     $ pin in1 RB2 in pu
+    $ pin sw RD4 bus 4 in pu
     Then led1 was written 0, fan 0.25 and pe 2 (put led1 0 ...), and the list shows:
     $ pin
     led1            RE0   out 1 = 0
@@ -73,6 +80,7 @@ EXAMPLES
     fan             RB6   pwm OC1 RP6 1000 Hz = 0.25
     pe              RE2   bus 3 pins = 2
     in1             RB2   in  pu = 1
+    sw              RD4   bus 4 pins in pu = 10
 
     $ pin led1 RE1 out
     pin led1: name in use
@@ -103,9 +111,13 @@ ERRORS
     pwm: HZ (125-100000)
     pwm: not a remappable (RPn) pin
     pwm: no OC unit left          both PWM units are in use
-    bus: N (1-16 pins from PIN, one port)
-                                  N not whole, out of 1..16, or past bit 15 of the port
-    bus: N [VALUE (0..2^N-1)] [od]
+    bus: N (1-15 pins from PIN, one port)
+                                  N not whole, out of 1..15, or past bit 15 of the port
+    bus: N [VALUE (0..2^N-1)] [od] | N in [pu|pd]
+                                  a bad VALUE, od or VALUE with in, pu/pd without in
+    bus: in pu or pd, not both
+    bus: no input bus on this board
+                                  the MCU port cannot make an input bus (pin_port_t bus_in 0)
     bus: a pin not free on this board / bus: a pin taken by another point
     no room for more points (PIN_MAX)
                                   16 points made already (PIN_MAX of the build)

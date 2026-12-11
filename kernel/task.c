@@ -195,19 +195,19 @@ int task_get_current(void)
 
 task_streams_t *task_streams(void)
 {
-	return (current >= 0 && current < (int)task_table_max) ? &task_table[current].streams : &task_main;
+	return (current >= 0) ? &task_table[current].streams : &task_main;
 }
 
 bool task_stopping(void)
 {
-	return current >= 0 && current < (int)task_table_max && task_table[current].state == TASK_STOPPING;
+	return current >= 0 && task_table[current].state == TASK_STOPPING;
 }
 
 void *task_alloc(size_t size)
 {
 	void *p = malloc(size);
 
-	if (p != NULL && current >= 0 && current < (int)task_table_max) {
+	if (p != NULL && current >= 0) {
 		alloc_change_owner(p, current);
 	}
 
@@ -232,7 +232,7 @@ int task_count(void)
 }
 
 /* stops the task in slot @p i: 0, or -1 when there is none (or it is stopping already) */
-static inline __attribute__((always_inline)) int task_stop_slot(int i)
+static int task_stop_slot(int i) /* not inlined: kill and task_stop_match share one copy */
 {
 	task_t *t = &task_table[i];
 
@@ -437,7 +437,7 @@ static bool task_wdt_check(uint32_t now)
 int task_watch(task_t *t, uint16_t deadline_ms)
 {
 #if LETS_WDT
-	if (t == NULL && current >= 0 && current < (int)task_table_max) {
+	if (t == NULL && current >= 0) {
 		t = &task_table[current];
 	}
 
@@ -460,7 +460,7 @@ int task_watch(task_t *t, uint16_t deadline_ms)
 void task_alive(void)
 {
 #if LETS_WDT
-	if (current >= 0 && current < (int)task_table_max) {
+	if (current >= 0) {
 		task_table[current].alive = (uint32_t)task_get_system_time();
 	}
 #endif
@@ -469,7 +469,7 @@ void task_alive(void)
 void task_busy(void)
 {
 #if LETS_WDT
-	if (current >= 0 && current < (int)task_table_max) {
+	if (current >= 0) {
 		uint32_t now = (uint32_t)task_get_system_time();
 
 		if (task_wdt_late || now - task_call_start > LETS_WDT_BUSY_MS * 1000ul) {
@@ -590,7 +590,10 @@ void tasks_start(void)
 		}
 #endif
 
-		for (current = 0; current < (int)task_table_max; current++) {
+		/* `current` is a slot only while that slot is served (never task_table_max): the helpers
+		   test only current >= 0, also when an interrupt calls one between two slots */
+		for (int slot = 0; slot < (int)task_table_max; slot++) {
+			current = slot;
 			task_t *t = &task_table[current];
 
 			if (t->state == TASK_UNUSED) {
@@ -672,5 +675,9 @@ void tasks_start(void)
 				t->wake_tick = wake;
 			}
 		}
+
+		/* outside a task again (task_get_current() -1): the kicks and the poll wake above run
+		   here, and the helpers test only current >= 0 */
+		current = -1;
 	}
 }

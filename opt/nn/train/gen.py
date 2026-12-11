@@ -23,6 +23,14 @@ MULTI = [["water", "pump"], ["front", "light"], ["back", "door"], ["main", "fan"
          ["socket", "3"], ["fan", "2"], ["pump", "1"], ["light", "2"], ["ch", "5"], ["out", "6"],
          ["garden", "lights"], ["roof", "fan"], ["power", "supply"], ["camera", "power"], ["usb", "port"],
          ["all", "channels"], ["all", "outputs"], ["pdu", "channel", "2"], ["pdu", "output", "7"]]
+# names as the boards' node descriptions say them (/cfg/nodes, `desc`; owner 2026-12-11: "turn off
+# port power" without knowing the node is pp1): words that are also verbs or sensors elsewhere
+# ("power", "input", "led") must stay in the name. N: a number
+DESC_NAMES = [["port", "power"], ["port", "power", "N"], ["status", "led"], ["status", "led", "N"],
+              ["link", "led", "N"], ["digital", "output", "N"], ["digital", "input", "N"], ["input", "N"],
+              ["output", "N"], ["relay", "N"], ["outlet", "N"], ["main", "power"], ["port", "N", "power"],
+              ["power", "output", "N"], ["24v", "output", "N"], ["link", "power", "N"], ["everything"],
+              ["all", "ports"], ["all", "port", "power"], ["port", "lights"], ["power", "led"]]
 SENSORS = ["voltage", "vin", "vout", "current", "temperature", "temp", "humidity", "pressure", "power",
            "load", "battery", "level", "speed", "rpm", "t1", "ain3", "adc2", "frequency", "flow", "c2out",
            "c5out", "uptime", "status", "state", "signal"]
@@ -87,6 +95,8 @@ def thing(tag, sensor=False):
         if R.random() < 0.35:
             # a part of the channel: "channel 2 limit" (set channel2_limit 6.5, not set channel2)
             words = words + [pick(["limit", "current", "fuse", "voltage", "power", "load", "state", "trip"])]
+    elif R.random() < 0.22:
+        words = [str(R.randint(1, 12)) if w == "N" else w for w in pick(DESC_NAMES)]
     else:
         words = list(pick(MULTI)) if R.random() < 0.3 else [pick(DEVICES)]
     segs = []

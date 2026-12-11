@@ -102,6 +102,9 @@ typedef struct {
 extern const vfs_command_t vfs_commands[];     /**< The built-in commands: the programs' table (bin/bin.c). */
 extern const unsigned int vfs_commands_count;  /**< How many. */
 
+/** @brief The built-in command called @p name, NULL if there is none. */
+const vfs_command_t *vfs_builtin(const char *name);
+
 /** A command's short help (docs/help-cards.md): NAME -h prints text, `help` lists its first line.
     In flash: the board's table, made by tools/helpgen.py from the help cards (bin/help.c). */
 typedef struct {
@@ -111,6 +114,14 @@ typedef struct {
 
 const vfs_help_t *vfs_help_table(unsigned int *count); /**< The short helps and how many (0 without a table). */
 int vfs_help_short(const char *name);           /**< Prints NAME's short help: 1, or 0 none. */
+
+/** A node's description (owner 2026-12-11): one line "NAME what it is" per node in VFS_NODES_FILE
+    (/cfg/nodes; `desc`), read when asked: no RAM, a change counts at once. NAME -h, help NAME and
+    nn (matching words to nodes) use it. The text after NAME into @p buf: its length, or -1 none. */
+int vfs_node_desc(const char *name, char *buf, unsigned int size);
+/** NODE -h: "NODE - DESCRIPTION" when it has one, then its kind's short help (@p kind, e.g.
+    "pin-node"): 1 when something was printed, 0 nothing. */
+int vfs_node_help(const char *node, const char *kind);
 
 /** @brief Returns the node table (vfs_nodes_max entries). */
 vfs_node_t *vfs_nodes_get(void);
@@ -322,7 +333,6 @@ typedef struct vfs_fs_type {
 	 * NULL: always ready (a file of a disk). The kernel asks again once a loop while a task waits.
 	 */
 	int (*poll)(void *file, int events);
-	struct vfs_fs_type *next; /**< Set by vfs_fs_register(). */
 } vfs_fs_type_t;
 
 /** A directory, or a mount point when fs is set (vfs.c's; here for LETS_STORAGE()). */
@@ -336,9 +346,10 @@ typedef struct {
 /** One entry of the handle table (vfs.c's; here for LETS_STORAGE()). */
 typedef struct {
 	const vfs_fs_type_t *type; /* a file: its file system's type; NULL: a node */
-	void *fs;		   /* the file system */
 	void *object;		   /* what the type's open() returned, or the node */
 	unsigned int position;	   /* a node's read position */
+	uint8_t dir;		   /* a file: the directory id its file system is mounted on (umount
+				      looks for it; the id stays while a file is open), 0 for a node */
 	uint8_t holders;	   /* 0: a free entry */
 	uint8_t flags;		   /* open()'s access mode, and VFS_FD_PEER */
 	int8_t task;	   /* its owner, closed when it ends or is killed: the opener, or the task it
@@ -357,8 +368,15 @@ extern const unsigned int vfs_fds_max;	/**< Its entries. */
 extern vfs_dir_t vfs_dirs[];		/**< Directories and mount points. */
 extern const unsigned int vfs_dirs_max;	/**< Their entries. */
 
-/** @brief Makes a kind of file system mountable (`mount -t`). @return 0 or -1. */
-int vfs_fs_register(vfs_fs_type_t *type);
+#ifndef VFS_FS_TYPES
+#define VFS_FS_TYPES 4 /**< File system types vfs_fs_register() takes (tfs, proc, drn, one). */
+#endif
+
+/**
+ * @brief Makes a kind of file system mountable (`mount -t`). The type is not written (it can be
+ * const, in flash). @return 0, or -1 when VFS_FS_TYPES are registered already.
+ */
+int vfs_fs_register(const vfs_fs_type_t *type);
 
 /**
  * @brief Mounts @p source with the file system type named @p type at @p path.
@@ -460,7 +478,8 @@ int vfs_fd_drop(int handle);
 
 /**
  * @brief Gives @p handle up without finishing it: a file keeps what it had before,
- * a node's close handler is not called. @return 0 or -1.
+ * a node's close handler is not called. @return 0 or -1. While others still hold it, only this
+ * reference goes (as close()) and it returns -1: the last holder's close commits.
  */
 int vfs_file_abort(int handle);
 
@@ -506,11 +525,11 @@ int vfs_position_seek(unsigned int size, off_t offset, int whence);
  * small for tfs (an I2C EEPROM of 256 bytes). Not registered by default:
  * vfs_fs_register(&vfs_one_type), then vfs_boot("one", "ee0").
  */
-extern vfs_fs_type_t vfs_one_type;
+extern const vfs_fs_type_t vfs_one_type;
 
 #ifndef VFS_NO_TFS
 /** The tfs as a file system type (vfs/tfsvfs.c), registered by vfs_initialize(). */
-extern vfs_fs_type_t vfs_tfs_type;
+extern const vfs_fs_type_t vfs_tfs_type;
 
 /** @brief The `mkfs dev [block] [entries]` and `crc file` commands (vfs/tfsvfs.c). */
 int vfs_tfs_mkfs(void *args, int argc, char *argv[]);
@@ -535,7 +554,7 @@ int vfs_proc_line(unsigned int line, char *buf, unsigned int max);
 
 #if VFS_PROC
 /** /proc as a file system type, mounted at /proc by vfs_initialize() (VFS_PROC, 1 by default). */
-extern vfs_fs_type_t vfs_proc_type;
+extern const vfs_fs_type_t vfs_proc_type;
 #endif
 
 /**

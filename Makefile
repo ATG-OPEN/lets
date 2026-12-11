@@ -108,7 +108,7 @@ build/test_clkguard_off: tests/test_clkguard.c tests/pic24clk/xc.h port/pic24/cl
 # send / recv / take on them and on a stream node, on the kernel
 PIN     = opt/pin.c opt/pinio.c vfs/dev/spidev.c argscript/argscript.c tests/pin/caps.c
 build/test_pin: tests/test_pin.c $(PIN) opt/pin.h opt/gpa.h vfs/dev/spidev.h $(KERNEL) | build
-	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) -DPIN_MAX=9 tests/test_pin.c $(PIN) $(KERNEL) -lm -o $@
+	$(CC) $(CFLAGS) $(NOFS) $(SAN) $(PRELUDE) -DPIN_MAX=10 tests/test_pin.c $(PIN) $(KERNEL) -lm -o $@
 
 # the I2C node (vfs/dev/i2cdev.c) on a fake bus, from C, its command and ArgScript send / recv / take
 build/test_i2c: tests/test_i2c.c vfs/dev/i2cdev.c vfs/dev/i2cdev.h argscript/argscript.c $(KERNEL) | build
@@ -165,7 +165,7 @@ build/test_ft_fw: tests/test_ft_fw.c tests/test_fwup.c opt/fwup.c opt/fwup.h $(V
 # opt/nn/train/nn.bin; nn-host and the answers the model must give (opt/nn/test/answers.sh)
 NN      = opt/nn/nn.c opt/nn/lets.c opt/nn/act.c lib/app.c
 build/test_nn: tests/test_nn.c $(NN) opt/nn/nn.h $(VFS) | build
-	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -I. -DNN_WORDS='"/user/nn.words"' -DNN_MODEL_SRC='"opt/nn/train/nn.bin"' \
+	$(CC) $(CFLAGS) $(SAN) $(PRELUDE) -I. -DNN_WORDS='"/user/nn.words"' -DVFS_NODES='"/user/nodes"' -DVFS_NODES_FILE='"/user/nodes"' -DNN_MODEL_SRC='"opt/nn/train/nn.bin"' \
 	    tests/test_nn.c $(NN) $(VFS) -lm -o $@
 build/nn-host: opt/nn/nn.c opt/nn/nn.h opt/nn/host.c | build
 	$(CC) -O2 -std=c99 -Wall -Wextra -Werror -pedantic -DNN_MALLOC=nn_host_malloc -o $@ opt/nn/nn.c opt/nn/host.c

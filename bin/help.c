@@ -26,6 +26,10 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifndef VFS_NODES_FILE
+#define VFS_NODES_FILE "/cfg/nodes" /* the nodes' descriptions: a line "NAME what it is" each */
+#endif
+
 #ifndef VFS_HELP_FILE
 #define VFS_HELP_FILE "/user/help.txt" /* the whole cards, one file: each after a line "\fNAME" */
 #endif
@@ -282,7 +286,10 @@ static long help_card_at(const char *name)
 
 			if (state == 2) {
 				if (c != '\n') {
-					head[hn < sizeof(head) ? hn++ : hn] = c;
+					/* a longer header stops at hn == sizeof(head): no match */
+					if (hn < sizeof(head)) {
+						head[hn++] = c;
+					}
 					continue;
 				}
 
@@ -372,7 +379,158 @@ int bin_help(void *args, int argc, char *argv[])
 		return 0;
 	}
 
+	/* a node with no card of its own: its description (/cfg/nodes), as `desc NAME` */
+	{
+		char d[64];
+
+		if (vfs_node_desc(help_base(argv[1]), d, sizeof(d)) > 0) {
+			printf("%s - %s (NAME -h: its kind's help)\n", help_base(argv[1]), d);
+			return 0;
+		}
+	}
+
 	printf("help: no help for %s (help: the list)\n", argv[1]);
 
 	return -1;
+}
+
+/* ---- node descriptions: /cfg/nodes (owner 2026-12-11; vfs.h vfs_node_desc) ---- */
+
+/* the next line of FD into LINE (at most SIZE - 1 characters kept, the rest of a longer one
+   dropped): 1, or 0 at the end */
+static int desc_line(int fd, char *line, unsigned int size)
+{
+	unsigned int n = 0;
+	int any = 0;
+	char c;
+
+	while (read(fd, &c, 1) == 1) {
+		any = 1;
+		if (c == '\n') {
+			break;
+		}
+		if (c != '\r' && n + 1u < size) {
+			line[n++] = c;
+		}
+	}
+	line[n] = '\0';
+	return any;
+}
+
+/* LINE is NAME's ("NAME text"): the text, else NULL */
+static const char *desc_of(const char *line, const char *name)
+{
+	size_t n = strlen(name);
+
+	if (line[0] == '#' || strncmp(line, name, n) != 0 || (line[n] != ' ' && line[n] != '\t')) {
+		return NULL;
+	}
+	line += n;
+	while (*line == ' ' || *line == '\t') {
+		line++;
+	}
+	return line;
+}
+
+int vfs_node_desc(const char *name, char *buf, unsigned int size)
+{
+	char line[80];
+	int fd = open(VFS_NODES_FILE, O_RDONLY, 0);
+	int r = -1;
+
+	if (fd < 0 || size == 0) {
+		if (fd >= 0) {
+			close(fd);
+		}
+		return -1;
+	}
+	while (r < 0 && desc_line(fd, line, sizeof(line))) {
+		const char *d = desc_of(line, name);
+
+		if (d != NULL && *d) {
+			strncpy(buf, d, size - 1u);
+			buf[size - 1u] = '\0';
+			r = (int)strlen(buf);
+		}
+	}
+	close(fd);
+	return r;
+}
+
+int vfs_node_help(const char *node, const char *kind)
+{
+	char d[64];
+	int any = 0;
+
+	if (vfs_node_desc(node, d, sizeof(d)) > 0) {
+		printf("%s - %s\n", node, d);
+		any = 1;
+	}
+	return vfs_help_short(kind) | any;
+}
+
+/*
+ * desc: the nodes' descriptions (/cfg/nodes).
+ *   desc NAME             its description
+ *   desc NAME TEXT...     sets it (the file is written anew: the other lines kept, NAME's last)
+ *   desc NAME -           removes it
+ *   desc                  usage (cat /cfg/nodes lists them all)
+ */
+int bin_desc(void *args, int argc, char *argv[])
+{
+	char line[80];
+	int in, out, keep = 0;
+
+	(void)args;
+	if (argc < 2 || argv[1][0] == '-') {
+		printf("usage: desc NAME [TEXT... | -] (cat " VFS_NODES_FILE ": all)\n");
+		return (argc >= 2 && argv[1][1] == 'h') ? 0 : -1;
+	}
+	if (argc == 2) {
+		if (vfs_node_desc(argv[1], line, sizeof(line)) < 0) {
+			printf("desc: none for %s\n", argv[1]);
+			return -1;
+		}
+		printf("%s - %s\n", argv[1], line);
+		return 0;
+	}
+	/* the new file beside the old one, then renamed over it: a cut write leaves the old file */
+	in = open(VFS_NODES_FILE, O_RDONLY, 0);
+	out = open(VFS_NODES_FILE ".new", O_WRONLY | O_CREAT | O_TRUNC, 0);
+	if (out < 0) {
+		if (in >= 0) {
+			close(in);
+		}
+		printf("desc: cannot write " VFS_NODES_FILE ".new\n");
+		return -1;
+	}
+	while (in >= 0 && desc_line(in, line, sizeof(line))) {
+		if (desc_of(line, argv[1]) == NULL && line[0]) {
+			size_t n = strlen(line);
+
+			line[n] = '\n';
+			keep |= write(out, line, n + 1u) != (int)(n + 1u);
+		}
+	}
+	if (in >= 0) {
+		close(in);
+	}
+	if (!(argc == 3 && strcmp(argv[2], "-") == 0)) {
+		keep |= write(out, argv[1], strlen(argv[1])) < 0;
+		for (int i = 2; i < argc; i++) {
+			keep |= write(out, " ", 1) != 1 || write(out, argv[i], strlen(argv[i])) < 0;
+		}
+		keep |= write(out, "\n", 1) != 1;
+	}
+	if (keep || close(out) < 0) {
+		printf("desc: writing failed (full?)\n");
+		remove(VFS_NODES_FILE ".new");
+		return -1;
+	}
+	remove(VFS_NODES_FILE);
+	if (rename(VFS_NODES_FILE ".new", VFS_NODES_FILE) < 0) {
+		printf("desc: cannot rename " VFS_NODES_FILE ".new\n");
+		return -1;
+	}
+	return 0;
 }

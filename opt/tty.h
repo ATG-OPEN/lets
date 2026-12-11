@@ -72,8 +72,9 @@ typedef enum {
 	TTY_MODE_RS_DPX2 = 4,
 } tty_mode_t;
 
+/* The bytes are grouped (port and mode with swap, fixed and the queue indexes): no padding on a
+   PIC24. The boards set it with designated initializers, so the order is free. */
 typedef struct {
-	uint8_t port;	   /**< 1 .. TTY_PORTS. */
 	uint32_t baud;	   /**< Up to about 4 Mbaud; 0 keeps what is set. */
 	uint32_t clock;	   /**< The oscillator, twice the instruction clock: _XTAL_FREQ. */
 	uint8_t *tx;	   /**< The send queue: holds tx_size - 1 bytes. */
@@ -82,9 +83,10 @@ typedef struct {
 	uint8_t rx_size;
 	volatile uint16_t *pin; /**< LATx of the direction pin; NULL: none. */
 	uint16_t pin_mask;	/**< Its bit. */
-	tty_mode_t mode;
+	uint8_t mode;		/**< A tty_mode_t (a byte, not the enum's 2). */
 	bool swap;		/**< A write of 0 bytes swaps 1 and 2 of the mode: for a link protocol that switches its framing. */
 	bool fixed;		/**< DPX keeps its direction: no swap while it hears nothing. */
+	uint8_t port;		/**< 1 .. TTY_PORTS. */
 
 	volatile uint8_t tx_head; /* the next byte to send */
 	volatile uint8_t tx_tail; /* where a write puts the next byte */

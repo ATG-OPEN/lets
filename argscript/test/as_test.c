@@ -444,10 +444,17 @@ static unsigned big_opens, open_files; /* opens of `big`; files open now */
 static int flaky_lose;		       /* what `lose` sets flaky_fails to */
 static unsigned jumps_bytes;	       /* bytes read of the file `jumps` */
 
-/* the working directory, as a path: directory 5 is /d5 */
+/* a working directory of 63 characters: the longest getcwd() gives into 64 bytes */
+#define LONG_DIR "/dir-with-a-name-of-sixty-three-characters-for-the-cwd-test-xyz"
+
+/* the working directory, as a path: directory 5 is /d5, 6 LONG_DIR */
 char *t_getcwd(char *buf, size_t size)
 {
-	snprintf(buf, size, "%s", (task_streams()->cwd == 5) ? "/d5" : "/");
+	const char *d = (task_streams()->cwd == 5) ? "/d5" : (task_streams()->cwd == 6) ? LONG_DIR : "/";
+
+	if (strlen(d) >= size)
+		return NULL;
+	snprintf(buf, size, "%s", d);
 	return buf;
 }
 
@@ -476,7 +483,8 @@ int t_open(const char *path, int flags, ...)
 	if (strcmp(path, "/dev/spi1") == 0)
 		return 25;
 	/* a script's file is opened by its whole path, from where it started */
-	if (strcmp(path, "/d5/here") == 0 || (strcmp(path, "here") == 0 && task_streams()->cwd == 5))
+	if (strcmp(path, "/d5/here") == 0 || (strcmp(path, "here") == 0 && (task_streams()->cwd == 5 || task_streams()->cwd == 6)) ||
+	    strcmp(path, LONG_DIR "/here") == 0)
 		return 10;
 	path += (path[0] == '/') ? 1 : 0;
 	if (strcmp(path, "pot") == 0)
@@ -1184,6 +1192,13 @@ static void test_files(void)
 	argscript_start("t", "as here");
 	run_tasks(10);
 	expect("as relative path", out, "[echo a][echo b]");
+	/* from a working directory of 63 characters: its '/' and the 0 still fit */
+	reset();
+	streams_main.cwd = 6;
+	argscript_start("t", "as here");
+	run_tasks(10);
+	expect("as relative path, 63-character directory", out, "[echo a][echo b]");
+	streams_main.cwd = 0;
 }
 
 /* the jump cache: a loop over a long skipped block and a label after a long head reads them once */

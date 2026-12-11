@@ -1,2 +1,2 @@
-nn.bin: V 1024 C 32 layers 3 (dil [1, 2, 4]), 44044 bytes; float 97.90 %, integer 98.00 % of unseen sentences right
-trained: n 120000 epochs 14 seed 1, 2026-12-10 19:49
+nn.bin: V 1024 C 32 layers 3 (dil [1, 2, 4]), 44044 bytes; float 98.10 %, integer 98.13 % of unseen sentences right
+trained: n 120000 epochs 14 seed 1, 2026-12-11 11:42

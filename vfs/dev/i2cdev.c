@@ -101,7 +101,7 @@ static int i2cdev_execute(void *args, int argc, char *argv[])
 				found++;
 			}
 		}
-		printf(found ? "\n" : "no chip\n");
+		printf("%s", found ? "\n" : "no chip\n"); /* a literal format: smart-io */
 		return found;
 	}
 

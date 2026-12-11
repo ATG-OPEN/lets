@@ -13,7 +13,8 @@
 
 int rc_command(void *args, int argc, char *argv[])
 {
-	static char line[RC_LINE_MAX]; /* static: system() runs with this frame on the stack */
+	char *line; /* from the heap while rc runs, not static RAM for good; not on the stack:
+		       system() runs with this frame on it */
 	char path[32];
 	int fd, k = 0, r, n = 0, at = 1;
 	bool cut = false; /* the line is longer than line[]: refused, not run cut */
@@ -31,9 +32,15 @@ int rc_command(void *args, int argc, char *argv[])
 		printf("rc: no %s\n", path);
 		return -1;
 	}
+	line = malloc(RC_LINE_MAX);
+	if (line == NULL) {
+		close(fd);
+		printf("rc: no memory\n");
+		return -1;
+	}
 	while ((r = read(fd, &c, 1)) >= 0) {
 		if (r == 1 && c != '\n' && c != '\r') {
-			if (k < (int)sizeof(line) - 1)
+			if (k < RC_LINE_MAX - 1)
 				line[k++] = c;
 			else
 				cut = true;
@@ -53,5 +60,6 @@ int rc_command(void *args, int argc, char *argv[])
 			break;
 	}
 	close(fd);
+	free(line);
 	return n;
 }

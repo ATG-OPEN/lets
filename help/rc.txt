@@ -37,6 +37,8 @@ EXAMPLES
 ERRORS
     usage: rc FILE              no FILE, or more than one word after rc; result -1
     rc: no FILE                 FILE does not open (no such file); nothing run; result -1
+    rc: no memory               no heap for the line buffer (128 B, taken while rc runs);
+                                nothing run; result -1
     rc: FILE line N too long    line N has 128 bytes or more: it is NOT run (not cut);
                                 the other lines run. N counts every \n from 1.
 

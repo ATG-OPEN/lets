@@ -312,7 +312,7 @@ static int bin_rm(void *args, int argc, char *argv[])
 
 	/* devices, commands and mount points stay; a directory must be empty */
 	if (remove(argv[1]) < 0) {
-		printf(S_ISDIR(st.st_mode) ? "not empty\n" : "busy or not a file\n");
+		printf("%s", S_ISDIR(st.st_mode) ? "not empty\n" : "busy or not a file\n"); /* literal: smart-io */
 		return -1;
 	}
 
@@ -583,15 +583,17 @@ static int __attribute__((unused)) bin_cp(void *args, int argc, char *argv[]) /*
 		total = -1;
 	}
 
+	/* the source first: `cp f f` then replaces f (a file still open elsewhere is not replaced) */
+	if (in >= 0) {
+		close(in);
+	}
+
 	/* a copy that failed must not replace what was there */
 	if (out >= 0 && total < 0) {
 		ioctl(out, LETS_IOC_ABORT);
-	} else if (out >= 0) {
-		close(out);
-	}
-
-	if (in >= 0) {
-		close(in);
+	} else if (out >= 0 && close(out) < 0) {
+		printf("cp: %s: closing failed (not replaced: open elsewhere, or refused)\n", to);
+		total = -1;
 	}
 
 	free(buffer);
@@ -800,6 +802,7 @@ static void bin_prompt(void)
 #endif
 
 int bin_help(void *args, int argc, char *argv[]); /* help.c */
+int bin_desc(void *args, int argc, char *argv[]); /* help.c */
 
 const vfs_command_t vfs_commands[] = {
 	{"cat", bin_cat},	{"cd", bin_cd},
@@ -817,6 +820,7 @@ const vfs_command_t vfs_commands[] = {
 	{"echo", bin_echo},	{"ls", bin_ls},
 #if BIN_HELP
 	{"help", bin_help},
+	{"desc", bin_desc},
 #endif
 	{"mkdir", bin_mkdir},
 #ifndef SHELL_NO_PASSWORD

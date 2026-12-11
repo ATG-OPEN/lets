@@ -393,7 +393,12 @@ static int tty_execute(void *args, int argc, char *argv[])
 
 #if TTY_DPX_AUTO
 		if (tty_full_duplex(a)) {
-			printf(a->fixed ? " fixed" : " swaps %u", a->swaps);
+			/* literal formats: XC16's smart-io links a small printf, not all of vfprintf */
+			if (a->fixed) {
+				printf(" fixed");
+			} else {
+				printf(" swaps %u", a->swaps);
+			}
 		}
 #endif
 

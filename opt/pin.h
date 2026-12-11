@@ -48,6 +48,9 @@
  *     pin NAME PIN pwm HZ                  PWM output (125-100000 Hz): duty 0..1
  *     pin NAME PIN bus N [VALUE] [od]      N pins from PIN up (one port) as one output
  *                                          0..2^N-1, written in one latch write
+ *     pin NAME PIN bus N in [pu|pd]        the same N pins as one input 0..2^N-1, read from
+ *                                          the PORT register in one read; no write (refused,
+ *                                          as for an in point); pu/pd on every pin
  *     pin                                  the points and their values
  *
  * PIN is a port pin, e.g. RE0 or rb10. Each point becomes the pin node /dev/NAME (above). What
@@ -119,6 +122,7 @@ enum { PIN_MODE_IN = 1, PIN_MODE_OUT, PIN_MODE_ADC, PIN_MODE_RMS, PIN_MODE_PWM, 
 #define PIN_F_PD   0x02u /**< Weak pull-down. */
 #define PIN_F_OD   0x04u /**< Open drain. */
 #define PIN_F_HIGH 0x08u /**< An output's first value is 1. */
+#define PIN_F_IN   0x10u /**< bus: an input (`bus N in`): PORT read, never written; PU/PD apply. */
 
 /** What a board lets its scripts use (a board file, e.g. the module's caps.c). */
 typedef struct {
@@ -142,7 +146,7 @@ typedef struct {
 	uint8_t rp;	/**< pwm: RPn. */
 	uint8_t unit;	/**< pwm: output compare unit 0... */
 	uint8_t width;	/**< bus: pins (1 for the others). */
-	uint16_t arg;	/**< rms: window ms; bus: its first value. */
+	uint16_t arg;	/**< rms: window ms; bus: its first value (0 for an input bus). */
 	float k;	/**< adc, rms: (volts - offset) x k; pwm: Hz. */
 	float offset;
 } pin_point_t;
@@ -163,6 +167,10 @@ typedef struct {
 	int (*read)(const pin_point_t *pt);	      /**< Raw: 0/1, ADC counts, RMS x 16, duty 1/1000. */
 	int (*write)(const pin_point_t *pt, int raw); /**< Outputs: 0, -1 refused. */
 	void (*release)(const pin_point_t *pt);	      /**< A plain input again. */
+	/** 1: setup() and read() know a bus with PIN_F_IN (inputs, PORT). 0 (a port written before
+	    it, left out of its initializer): `bus N in` is refused, as such a port would set the
+	    pins up as outputs. */
+	uint8_t bus_in;
 } pin_port_t;
 
 /**

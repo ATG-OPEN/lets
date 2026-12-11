@@ -12,6 +12,7 @@
 #include "pin.h"
 
 #include "../vfs/vfs.h"
+#include "../lib/args.h"
 #include <lets/lines.h>
 
 #include <stdio.h>
@@ -63,18 +64,19 @@ int pin_find(const pin_set_t *p, const char *name)
 	return -1;
 }
 
-/* a number word; 0, -1 not one */
+/* a number word (decimal, a sign, an exponent: 1, -0.5, 2e3); 0, -1 not one. args_float(), not
+   strtod(): that links the C library's float scanner (~9 KB on a PIC24); no hex, inf or nan */
 static int number(const char *s, float *v)
 {
 	char *end;
-	double d;
+	float f;
 
 	if (s == NULL || *s == '\0')
 		return -1;
-	d = strtod(s, &end);
+	f = args_float(s, &end);
 	if (*end != '\0')
 		return -1;
-	*v = (float)d;
+	*v = f;
 	return 0;
 }
 
@@ -153,22 +155,33 @@ static int mode_args(pin_set_t *p, pin_point_t *pt, const char *m, int argc, cha
 			return *why = "pwm: no OC unit left", -1;
 		pt->unit = (uint8_t)i;
 	} else if (strcmp(m, "bus") == 0) {
+		/* at most 15 pins: the value goes through a 16-bit int (the port's read/write), so
+		   0..32767; a 16th pin made the top value negative */
 		float w = 0, v = 0;
 
 		pt->mode = PIN_MODE_BUS;
-		if (argc < 1 || number(argv[0], &w) < 0 || w < 1.0f || w > 16.0f || (float)(int)w != w ||
+		if (argc < 1 || number(argv[0], &w) < 0 || w < 1.0f || w > 15.0f || (float)(int)w != w ||
 		    pt->bit + (int)w > 16)
-			return *why = "bus: N (1-16 pins from PIN, one port)", -1;
+			return *why = "bus: N (1-15 pins from PIN, one port)", -1;
 		pt->width = (uint8_t)w;
+		/* an output: N [VALUE] [od]; an input: N in [pu|pd] (no value, no od) */
 		for (i = 1; i < argc; i++) {
-			if (strcmp(argv[i], "od") == 0)
+			if (i == 1 && strcmp(argv[i], "in") == 0)
+				pt->flags |= PIN_F_IN;
+			else if ((pt->flags & PIN_F_IN) && strcmp(argv[i], "pu") == 0)
+				pt->flags |= PIN_F_PU;
+			else if ((pt->flags & PIN_F_IN) && strcmp(argv[i], "pd") == 0)
+				pt->flags |= PIN_F_PD;
+			else if (!(pt->flags & PIN_F_IN) && strcmp(argv[i], "od") == 0)
 				pt->flags |= PIN_F_OD;
 			else if (i == 1 && number(argv[i], &v) == 0 && v >= 0.0f && (float)(long)v == v &&
 				 (long)v < (1L << pt->width))
 				pt->arg = (uint16_t)v;
 			else
-				return *why = "bus: N [VALUE (0..2^N-1)] [od]", -1;
+				return *why = "bus: N [VALUE (0..2^N-1)] [od] | N in [pu|pd]", -1;
 		}
+		if ((pt->flags & (PIN_F_PU | PIN_F_PD)) == (PIN_F_PU | PIN_F_PD))
+			return *why = "bus: in pu or pd, not both", -1;
 		mask = pin_point_mask(pt);
 		if ((c->usable[pt->port] & mask) != mask)
 			return *why = "bus: a pin not free on this board", -1;
@@ -249,10 +262,10 @@ void pin_scale(const pin_set_t *p, const pin_point_t *pt, float *k, float *raw_o
 	}
 }
 
-/* the integer square root of a 64-bit value */
-static uint32_t isqrt64(uint64_t v)
+/* the integer square root of a 32-bit value (32-bit steps: 64-bit ones are slow on a PIC24) */
+static uint32_t isqrt32(uint32_t v)
 {
-	uint64_t r = 0, bit = (uint64_t)1 << 62;
+	uint32_t r = 0, bit = (uint32_t)1 << 30;
 
 	while (bit > v)
 		bit >>= 2;
@@ -265,21 +278,20 @@ static uint32_t isqrt64(uint64_t v)
 		}
 		bit >>= 2;
 	}
-	return (uint32_t)r;
+	return r;
 }
 
 uint16_t pin_acc_rms16(const pin_acc_t *a)
 {
 	uint64_t n = a->n, var256;
-	uint32_t r;
 
 	if (n < 2)
 		return 0;
 	/* variance x 256 = 256 (n sq - sum^2) / n^2; n sq >= sum^2 always. n < 2^16 and 12-bit
-	   samples keep n sq below 2^64. */
+	   samples keep n sq below 2^64. A root above 0xFFFF (var256 >= 2^32) is clamped anyway, so
+	   only a smaller var256 needs the root */
 	var256 = (n * a->sq - (uint64_t)a->sum * a->sum) / n * 256u / n;
-	r = isqrt64(var256);
-	return (r > 0xFFFFu) ? 0xFFFFu : (uint16_t)r;
+	return (var256 > 0xFFFFFFFFull) ? 0xFFFFu : (uint16_t)isqrt32((uint32_t)var256);
 }
 
 uint16_t pin_rms16(const uint16_t *s, unsigned int n)
@@ -335,7 +347,10 @@ int pin_describe(const pin_point_t *pt, char *buf, unsigned int size)
 		n += snprintf(e, left, " OC%u RP%u %g Hz", pt->unit + 1u, pt->rp, (double)pt->k);
 		break;
 	case PIN_MODE_BUS:
-		n += snprintf(e, left, " %u pins%s", pt->width, (pt->flags & PIN_F_OD) ? " od" : "");
+		/* "8 pins", "8 pins od", "8 pins in", "8 pins in pu" */
+		n += snprintf(e, left, " %u pins%s%s", pt->width,
+			      (pt->flags & PIN_F_IN) ? " in" : (pt->flags & PIN_F_OD) ? " od" : "",
+			      (pt->flags & PIN_F_PU) ? " pu" : (pt->flags & PIN_F_PD) ? " pd" : "");
 		break;
 	}
 	return n;
@@ -408,17 +423,24 @@ static int pin_command(void *args, int argc, char *argv[])
 		return list();
 	if (argv[1][0] == '-') {
 		printf("pin NAME PIN in [pu|pd] | out [0|1] [od] | adc [K [OFF]] | rms [MS [K]] | pwm HZ | "
-		       "bus N [V] [od]; pin\n");
+		       "bus N [V] [od] | bus N in [pu|pd]; pin\n");
 		return (argv[1][1] == 'h') ? 0 : -1;
 	}
 
 	i = pin_add(&pins, argc - 1, argv + 1, &why);
+	pt = (i < 0) ? NULL : &point[i];
+	/* a port that does not know an input bus would set it up as an output: it would drive the
+	   lines that drive it */
+	if (pt != NULL && pt->mode == PIN_MODE_BUS && (pt->flags & PIN_F_IN) && !port->bus_in) {
+		pin_drop_last(&pins);
+		why = "bus: no input bus on this board";
+		i = -1;
+	}
 	if (i < 0) {
 		printf("pin %s: %s\n", argv[1], why);
 		return -1;
 	}
 
-	pt = &point[i];
 	if (port->setup(pt) < 0) {
 		port->release(pt);
 		pin_drop_last(&pins);
@@ -430,7 +452,9 @@ static int pin_command(void *args, int argc, char *argv[])
 	memset(g, 0, sizeof(*g));
 	g->channel = i;
 	g->read = raw_read;
-	if (pt->mode == PIN_MODE_OUT || pt->mode == PIN_MODE_PWM || pt->mode == PIN_MODE_BUS) {
+	/* the outputs get a write; an input bus none: a write to it is refused, as to an in point */
+	if (pt->mode == PIN_MODE_OUT || pt->mode == PIN_MODE_PWM ||
+	    (pt->mode == PIN_MODE_BUS && !(pt->flags & PIN_F_IN))) {
 		g->write = raw_write;
 		g->write_k = (pt->mode == PIN_MODE_PWM) ? 1000.0f : 1.0f;
 	}

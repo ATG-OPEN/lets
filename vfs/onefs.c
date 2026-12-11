@@ -308,7 +308,7 @@ static const char *onefs_source(void *fs)
 	return vfs_blk_name(((onefs_t *)fs)->blk);
 }
 
-vfs_fs_type_t vfs_one_type = {
+const vfs_fs_type_t vfs_one_type = {
 	.name = "one",
 	.mount = onefs_mount,
 	.umount = onefs_umount,

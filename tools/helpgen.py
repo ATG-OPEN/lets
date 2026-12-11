@@ -2,6 +2,8 @@
 """helpgen.py OUT.c CARD.txt...: the commands' short helps as a table in flash (bin/help.c).
 helpgen.py --cards OUT.txt CARD.txt...: the whole cards in one file for the board's
 /user/help.txt (`help NAME` reads it): each card after a line "\fNAME".
+helpgen.py --short OUT.txt CARD.txt...: the same file with only each card's short part (a board
+with little room for files: `help`, `NAME -h` and `help NAME` then show the short part).
 
 Each CARD is help/NAME.txt (docs/help-cards.md): its short part, from the top to the first empty
 line, goes into vfs_help[] for `NAME -h` and `help`. Refuses a card that breaks the format: the
@@ -50,7 +52,8 @@ def c_string(s):
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    whole = sys.argv[1] == "--cards"
+    short_only = sys.argv[1] == "--short"
+    whole = sys.argv[1] == "--cards" or short_only
     args = sys.argv[2:] if whole else sys.argv[1:]
     cards, paths = {}, {}
     for p in args[1:]:
@@ -61,7 +64,7 @@ def main():
         text = ""
         for name in sorted(paths):
             with open(paths[name], encoding="ascii") as f:
-                card = f.read()
+                card = cards[name] if short_only else f.read()
             if "\f" in card:
                 sys.exit("helpgen: %s: a form feed in the card" % paths[name])
             text += "\f%s\n%s%s" % (name, card, "" if card.endswith("\n") else "\n")

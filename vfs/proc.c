@@ -78,24 +78,30 @@ static void proc_uint(proc_text_t *t, uint32_t v, uint8_t width, char fill)
 	}
 }
 
+/* proc_uint() with no width, as nearly every number is: two constant loads less per call site */
+static void __attribute__((noinline)) proc_num(proc_text_t *t, uint32_t v)
+{
+	proc_uint(t, v, 0, ' ');
+}
+
 /* a time in us as "850us", "1.25ms", "125ms" or "12.5s" */
 static void proc_time(proc_text_t *t, uint32_t us)
 {
 	if (us < 1000u) {
-		proc_uint(t, us, 0, ' ');
+		proc_num(t, us);
 		proc_put(t, "us");
 	} else if (us < 10000u) {
-		proc_uint(t, us / 1000u, 0, ' ');
+		proc_num(t, us / 1000u);
 		proc_put(t, ".");
 		proc_uint(t, us / 10u % 100u, 2, '0');
 		proc_put(t, "ms");
 	} else if (us < 1000000u) {
-		proc_uint(t, us / 1000u, 0, ' ');
+		proc_num(t, us / 1000u);
 		proc_put(t, "ms");
 	} else {
-		proc_uint(t, us / 1000000u, 0, ' ');
+		proc_num(t, us / 1000000u);
 		proc_put(t, ".");
-		proc_uint(t, us / 100000u % 10u, 0, ' ');
+		proc_num(t, us / 100000u % 10u);
 		proc_put(t, "s");
 	}
 }
@@ -103,7 +109,7 @@ static void proc_time(proc_text_t *t, uint32_t us)
 /* part of whole in %, as "40%" */
 static void proc_percent(proc_text_t *t, uint32_t part, uint32_t whole)
 {
-	proc_uint(t, whole ? part * 100u / whole : 0u, 0, ' ');
+	proc_num(t, whole ? part * 100u / whole : 0u);
 	proc_put(t, "%");
 }
 
@@ -146,7 +152,7 @@ static void proc_reset(proc_text_t *l)
 
 	if (f->kind == TASK_FAULT_TRAP) {
 		proc_put(l, " ");
-		proc_uint(l, f->code, 0, ' ');
+		proc_num(l, f->code);
 	}
 
 	proc_put(l, (f->kind == TASK_FAULT_LATE)   ? " (late: "
@@ -172,13 +178,13 @@ static void proc_row(proc_text_t *line, uint8_t slot, const task_t *task)
 			    : (task->state == TASK_SLEEPING) ? "sleep"
 							     : "stop";
 
-	proc_uint(&cell, slot, 0, ' ');
+	proc_num(&cell, slot);
 	proc_column(line, c, (uint8_t)cell.n, 3, true);
 	proc_column(line, task->info.name, (uint8_t)strlen(task->info.name), 15, false);
 	proc_column(line, state, (uint8_t)strlen(state), 5, false);
 
 	cell.n = 0;
-	proc_uint(&cell, (uint32_t)alloc_get_owner_size(slot), 0, ' ');
+	proc_num(&cell, (uint32_t)alloc_get_owner_size(slot));
 	proc_put(&cell, "B");
 	proc_column(line, c, (uint8_t)cell.n, 5, true);
 
@@ -198,9 +204,9 @@ static void proc_row(proc_text_t *line, uint8_t slot, const task_t *task)
 		uint32_t pm = (p >= 1000u) ? d / (p / 1000u) : d * 1000u / p;
 
 		pm = (pm > 1000u) ? 1000u : pm;
-		proc_uint(&cell, pm / 10u, 0, ' ');
+		proc_num(&cell, pm / 10u);
 		proc_put(&cell, ".");
-		proc_uint(&cell, pm % 10u, 0, ' ');
+		proc_num(&cell, pm % 10u);
 		proc_put(&cell, "%");
 	} else {
 		proc_put(&cell, "-");
@@ -217,7 +223,7 @@ static void proc_stat(proc_text_t *l)
 	uint32_t loop = (uint32_t)(task_get_loop_time() * 1000.0f);
 
 	proc_put(l, "up ");
-	proc_uint(l, up / 86400u, 0, ' ');
+	proc_num(l, up / 86400u);
 	proc_put(l, "d ");
 	proc_uint(l, up / 3600u % 24u, 2, '0');
 	proc_put(l, ":");
@@ -225,13 +231,13 @@ static void proc_stat(proc_text_t *l)
 	proc_put(l, ":");
 	proc_uint(l, up % 60u, 2, '0');
 	proc_put(l, "  tasks ");
-	proc_uint(l, (uint32_t)task_count(), 0, ' ');
+	proc_num(l, (uint32_t)task_count());
 	proc_put(l, "  loop ");
 	proc_time(l, loop);
 
 	if (loop > 0) {
 		proc_put(l, " (");
-		proc_uint(l, 1000000u / loop, 0, ' ');
+		proc_num(l, 1000000u / loop);
 		proc_put(l, "/s)");
 	}
 
@@ -246,18 +252,18 @@ static void proc_meminfo(proc_text_t *l)
 	size_t peak, size;
 
 	proc_put(l, "heap ");
-	proc_uint(l, used, 0, ' ');
+	proc_num(l, used);
 	proc_put(l, " of ");
-	proc_uint(l, heap, 0, ' ');
+	proc_num(l, heap);
 	proc_put(l, " B used (");
 	proc_percent(l, used, heap);
 	proc_put(l, ")");
 
 	if (task_stack(&peak, &size) == 0) {
 		proc_put(l, "  stack ");
-		proc_uint(l, (uint32_t)peak, 0, ' ');
+		proc_num(l, (uint32_t)peak);
 		proc_put(l, " of ");
-		proc_uint(l, (uint32_t)size, 0, ' ');
+		proc_num(l, (uint32_t)size);
 		proc_put(l, " B (");
 		proc_percent(l, (uint32_t)peak, (uint32_t)size);
 		proc_put(l, ")");
@@ -283,24 +289,24 @@ static void proc_mem(proc_text_t *l)
 	   was a call of over a second, and the watchdog reset the board */
 	alloc_stats(&used, &count, &largest);
 	proc_put(l, "heap ");
-	proc_uint(l, (uint32_t)alloc_heap_size(), 0, ' ');
+	proc_num(l, (uint32_t)alloc_heap_size());
 	proc_put(l, " B used ");
-	proc_uint(l, (uint32_t)used, 0, ' ');
+	proc_num(l, (uint32_t)used);
 	proc_put(l, " B free ");
-	proc_uint(l, (uint32_t)(alloc_heap_size() - used), 0, ' ');
+	proc_num(l, (uint32_t)(alloc_heap_size() - used));
 	proc_put(l, " B\nblocks ");
-	proc_uint(l, count, 0, ' ');
+	proc_num(l, count);
 	proc_put(l, "/");
-	proc_uint(l, (uint32_t)alloc_blocks_max, 0, ' ');
+	proc_num(l, (uint32_t)alloc_blocks_max);
 	proc_put(l, " largest free ");
-	proc_uint(l, (uint32_t)largest, 0, ' ');
+	proc_num(l, (uint32_t)largest);
 	proc_put(l, " B\n");
 
 	if (task_stack(&peak, &size) == 0) {
 		proc_put(l, "stack ");
-		proc_uint(l, (uint32_t)peak, 0, ' ');
+		proc_num(l, (uint32_t)peak);
 		proc_put(l, " of ");
-		proc_uint(l, (uint32_t)size, 0, ' ');
+		proc_num(l, (uint32_t)size);
 		proc_put(l, " B\n");
 	}
 
@@ -312,9 +318,9 @@ static void proc_mem(proc_text_t *l)
 	uint32_t now = (uint32_t)task_get_system_time();
 
 	proc_put(l, "\nwatchdog ");
-	proc_uint(l, (uint32_t)LETS_WDT_MS, 0, ' ');
+	proc_num(l, (uint32_t)LETS_WDT_MS);
 	proc_put(l, " ms, ready tasks ");
-	proc_uint(l, (uint32_t)LETS_WDT_DEFAULT_MS, 0, ' ');
+	proc_num(l, (uint32_t)LETS_WDT_DEFAULT_MS);
 	proc_put(l, " ms");
 
 	for (int i = 0; i < (int)task_table_max; i++) {
@@ -323,9 +329,9 @@ static void proc_mem(proc_text_t *l)
 			proc_put(l, "\n  ");
 			proc_put(l, t[i].info.name);
 			proc_put(l, " ");
-			proc_uint(l, (uint32_t)(t[i].deadline & ~TASK_WATCH_ALIVE), 0, ' ');
+			proc_num(l, (uint32_t)(t[i].deadline & ~TASK_WATCH_ALIVE));
 			proc_put(l, " ms, alive ");
-			proc_uint(l, (now - t[i].alive) / 1000u, 0, ' ');
+			proc_num(l, (now - t[i].alive) / 1000u);
 			proc_put(l, " ms ago");
 		} else if (t[i].state != TASK_UNUSED && t[i].deadline == 0) {
 			proc_put(l, "\n  ");
@@ -462,7 +468,7 @@ static void *proc_mount(const char *source, bool format)
 	(void)source;
 	(void)format;
 
-	return &vfs_proc_type; /* any address: there is nothing to keep */
+	return (void *)&vfs_proc_type; /* any address: there is nothing to keep */
 }
 
 static void proc_umount(void *fs)
@@ -594,7 +600,7 @@ static const char *proc_source(void *fs)
 	return "proc";
 }
 
-vfs_fs_type_t vfs_proc_type = {
+const vfs_fs_type_t vfs_proc_type = {
 	.name = "proc",
 	.mount = proc_mount,
 	.umount = proc_umount,

@@ -1,0 +1,34 @@
+desc - a node's description: what it is, for NAME -h, help NAME and nn
+usage: desc NAME [TEXT... | -]
+result: 0; -1 none for NAME, or the file could not be written
+
+DESCRIPTION
+  Each node may have one line in /cfg/nodes: "NAME what it is". It is read when asked (no RAM
+  is used, and a change counts at once, no restart): NAME -h shows "NAME - TEXT" before the
+  usage of its kind, help NAME shows it for a node with no card of its own, and nn finds nodes
+  by these words: "turn off port power" switches every node whose description has the words
+  port and power; "port power 2" only the one that also has the word 2.
+
+  desc NAME            prints NAME's description
+  desc NAME TEXT...    sets it: /cfg/nodes is written anew beside the old one (/cfg/nodes.new),
+                       NAME's line last, then renamed over it
+  desc NAME -          removes it
+  cat /cfg/nodes       all of them; the file may also be written with ed, ft or dcp
+
+  Words are compared whole, in any case; a number is a word of its own ("power 2", not
+  "power2"). The device files of a board carry its /cfg/nodes (make boot; update keeps /cfg).
+
+EXAMPLES
+  $ desc pp1 port power 1, 24 V on DB9 J1
+  $ pp1 -h
+  pp1 - port power 1, 24 V on DB9 J1
+  pin-node - a pin made by `pin` ...
+  $ nn -x -y turn off port power
+  off port_power   (520 ms)
+  pp1 0.00 (was 1.00)
+  ...
+
+ERRORS
+  desc: none for NAME                  no line for NAME in /cfg/nodes
+  desc: cannot write /cfg/nodes.new    /cfg not mounted, or no room
+  desc: writing failed (full?)         the new file is dropped, the old one kept

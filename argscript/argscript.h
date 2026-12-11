@@ -62,6 +62,7 @@
  * @param source Script text. It is not copied, so it must stay valid while
  *               the script runs (a string constant in flash is ideal).
  * @return 0, or -1 when the heap or the task table is full.
+ * Not built with ARGSCRIPT_NO_TEXT (a board that runs only script files).
  */
 int argscript_start(const char *name, const char *source);
 

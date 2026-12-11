@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 ATG */
 
 #include "kill.h"
+#include "top.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -19,19 +20,9 @@ static int kill_find(const char *name)
 	char row[24]; /* "ID " and the name: " 12 " + 15 + ' ' */
 
 	for (unsigned int id = 0; id < KILL_IDS && length <= 15u; id++) {
-		/* "/proc/N" by hand, as top does: snprintf() is slow on a small MCU (a PIC24: ~10 ms a
-		   number), and a name not running tries every slot in one call: `kill x` in a script
-		   of a PIC24 board was seconds, and the watchdog reset it */
-		char *p = row + 6;
-
-		strcpy(row, "/proc/");
-		if (id >= 10u) {
-			*p++ = (char)('0' + id / 10u % 10u);
-		}
-		*p++ = (char)('0' + id % 10u);
-		*p = '\0';
-
-		int fd = open(row, O_RDONLY, 0);
+		/* by hand, not snprintf(): a name not running tries every slot in one call (`kill x`
+		   in a script of a PIC24 board was seconds, and the watchdog reset it) */
+		int fd = open(top_proc_path(row, id), O_RDONLY, 0);
 		int n = (fd < 0) ? -1 : read(fd, row, sizeof(row) - 1u);
 
 		close(fd);

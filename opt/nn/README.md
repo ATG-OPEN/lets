@@ -96,7 +96,10 @@ nn -x -y if voltage drops below 22 V turn off all channels
 
 The names go to nodes through `/cfg/nn.words` (each board's: `skip pdu board`, `channel# ch#en`,
 `all_channels ch1en ... ch8en`, `voltage vout`, `@V vout`); a name not there that is a node in
-/dev (`led1`) is that node. A rule is a task "rule" (reads its subject every 0.25 s, acts when the
+/dev (`led1`) is that node; else the nodes whose descriptions in `/cfg/nodes` (`desc NODE TEXT`,
+LETS help/desc.txt; owner 2026-12-11) have all the name's words (`port_power` -> every port power
+node, `port_power2` -> the one with the word 2): the user names a thing by what it is, without
+knowing its node. A rule is a task "rule" (reads its subject every 0.25 s, acts when the
 condition becomes true); a pulse, a count (`x N`: the first step at once, then one each `for` MS,
 500 by default) and a delay (`after MS`) a task "pulse"; follow / inverse a task "follow" (reads
 its source every 0.1 s). `cancel` stops every rule, pulse and follow task. -x works in the finished network's memory (no

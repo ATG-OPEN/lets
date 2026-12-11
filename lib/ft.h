@@ -159,13 +159,13 @@ typedef struct {
 	uint8_t nonce_ok;	 /**< 1 while the nonce is unused. */
 	uint8_t logged;		 /**< 1 after a good LOGIN. */
 	uint8_t failed;		 /**< 1 after a wrong LOGIN, until FT_LOGIN_DELAY_MS passed. */
+	uint8_t dev;		 /**< 1: the open write is a device, written in place (here: no padding). */
 	uint32_t failed_at;	 /**< When the wrong LOGIN came. */
 	uint8_t handle;		 /**< The open write's handle, 0 none. */
 	uint8_t handles;	 /**< The last handle given. */
 	uint32_t size;		 /**< The open write: the target's size... */
 	uint32_t crc;		 /**< ... its CRC-32 ... */
 	uint32_t done;		 /**< ... and the bytes in the temporary file (or the device). */
-	uint8_t dev;		 /**< 1: the open write is a device, written in place. */
 	uint32_t dev_crc;	 /**< The CRC-32 of the bytes written to it so far. */
 	char target[FT_PATH_MAX]; /**< The open write's target. */
 } ft_t;

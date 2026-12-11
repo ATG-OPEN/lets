@@ -596,15 +596,52 @@ static uint16_t tfs_block_at(tfs_file_t *f, uint16_t idx, bool grow)
 	return b;
 }
 
+/* reads or writes @p length bytes at f->pos, block by block, stopping at an error: what was done,
+   or -1 when nothing was (and something was asked for) */
+static int tfs_io(tfs_file_t *f, uint8_t *p, unsigned int length, bool write)
+{
+	tfs_t *fs = f->fs;
+	unsigned int done = 0;
+
+	while (done < length) {
+		uint16_t b = tfs_block_at(f, (uint16_t)(f->pos >> fs->bshift), write);
+		unsigned int off = (unsigned int)f->pos & (fs->bsize - 1u);
+		unsigned int n = fs->bsize - off;
+
+		if (n > length - done) {
+			n = length - done;
+		}
+
+		uint32_t at = fs->data + ((uint32_t)b << fs->bshift) + off;
+
+		if (b == TFS_NONE || (write ? tfs_wr(fs, at, p + done, n) : tfs_rd(fs, at, p + done, n)) < 0) {
+			break;
+		}
+
+		if (write && (f->mode & TFS_CRCOK) && f->pos == f->size) {
+			f->crc = tfs_crc32(f->crc, p + done, n);
+		}
+
+		f->pos += n;
+		done += n;
+
+		if (write) {
+			if (f->pos > f->size) {
+				f->size = f->pos;
+			}
+
+			f->mode |= TFS_DIRTY;
+		}
+	}
+
+	return (done || length == 0) ? (int)done : -1;
+}
+
 int tfs_read(tfs_file_t *f, void *buffer, unsigned int length)
 {
 	if (f == NULL || buffer == NULL) {
 		return -1;
 	}
-
-	tfs_t *fs = f->fs;
-	uint8_t *p = buffer;
-	unsigned int done = 0;
 
 	if (f->pos >= f->size) {
 		return 0;
@@ -614,26 +651,7 @@ int tfs_read(tfs_file_t *f, void *buffer, unsigned int length)
 		length = (unsigned int)(f->size - f->pos);
 	}
 
-	while (done < length) {
-		uint16_t b = tfs_block_at(f, (uint16_t)(f->pos >> fs->bshift), false);
-		unsigned int off = (unsigned int)f->pos & (fs->bsize - 1u);
-		unsigned int n = fs->bsize - off;
-
-		if (n > length - done) {
-			n = length - done;
-		}
-
-		uint32_t at = fs->data + ((uint32_t)b << fs->bshift) + off;
-
-		if (b == TFS_NONE || tfs_rd(fs, at, p + done, n) < 0) {
-			return done ? (int)done : -1;
-		}
-
-		f->pos += n;
-		done += n;
-	}
-
-	return (int)done;
+	return tfs_io(f, buffer, length, false);
 }
 
 int tfs_write(tfs_file_t *f, const void *buffer, unsigned int length)
@@ -641,10 +659,6 @@ int tfs_write(tfs_file_t *f, const void *buffer, unsigned int length)
 	if (f == NULL || buffer == NULL || !(f->mode & TFS_WRITE)) {
 		return -1;
 	}
-
-	tfs_t *fs = f->fs;
-	const uint8_t *p = buffer;
-	unsigned int done = 0;
 
 	if (f->mode & TFS_APPEND) {
 		f->pos = f->size;
@@ -654,36 +668,8 @@ int tfs_write(tfs_file_t *f, const void *buffer, unsigned int length)
 		f->mode &= (uint8_t)~TFS_CRCOK; /* an overwrite: the CRC is unknown */
 	}
 
-	while (done < length) {
-		uint16_t b = tfs_block_at(f, (uint16_t)(f->pos >> fs->bshift), true);
-		unsigned int off = (unsigned int)f->pos & (fs->bsize - 1u);
-		unsigned int n = fs->bsize - off;
-
-		if (n > length - done) {
-			n = length - done;
-		}
-
-		uint32_t at = fs->data + ((uint32_t)b << fs->bshift) + off;
-
-		if (b == TFS_NONE || tfs_wr(fs, at, p + done, n) < 0) {
-			break;
-		}
-
-		if ((f->mode & TFS_CRCOK) && f->pos == f->size) {
-			f->crc = tfs_crc32(f->crc, p + done, n);
-		}
-
-		f->pos += n;
-		done += n;
-
-		if (f->pos > f->size) {
-			f->size = f->pos;
-		}
-
-		f->mode |= TFS_DIRTY;
-	}
-
-	return (done || length == 0) ? (int)done : -1;
+	/* not written through p: tfs_io() only reads it for a write */
+	return tfs_io(f, (uint8_t *)(uintptr_t)buffer, length, true);
 }
 
 int32_t tfs_seek(tfs_file_t *f, int32_t offset, int whence)

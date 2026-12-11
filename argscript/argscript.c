@@ -391,7 +391,12 @@ static void as_ftoa(char *t, float f)
 	int d = 7;
 
 	do {
-		snprintf(t, ARGSCRIPT_TEXT_SIZE, (d < 10) ? "%.*g" : "%.*e", (d < 10) ? d : 8, (double)f);
+		/* literal formats: XC16's smart-io then links only the %e/%g printer, not all of vfprintf */
+		if (d < 10) {
+			snprintf(t, ARGSCRIPT_TEXT_SIZE, "%.*g", d, (double)f);
+		} else {
+			snprintf(t, ARGSCRIPT_TEXT_SIZE, "%.8e", (double)f);
+		}
 	} while (args_float(t, NULL) != f && ++d <= 10);
 }
 
@@ -409,7 +414,9 @@ static void as_var_num(as_var_t *v, const as_num_t *n)
 
 /* --------------------------------- source --------------------------------- */
 
-/* the source in memory */
+#ifndef ARGSCRIPT_NO_TEXT
+/* the source in memory (a board that never calls argscript_start() defines ARGSCRIPT_NO_TEXT:
+   XC16 keeps this function, a handle target, even when its only user is dropped) */
 static unsigned int as_read_text(as_state_t *s, uint16_t at, char *buf, unsigned int n)
 {
 	unsigned int k = 0;
@@ -420,6 +427,7 @@ static unsigned int as_read_text(as_state_t *s, uint16_t at, char *buf, unsigned
 
 	return k;
 }
+#endif
 
 /*
  * The file is open only inside one task call of its script, by the path it had where the script
@@ -873,22 +881,31 @@ static uint8_t as_after(int k, uint8_t type)
 	return (k == AS_K_ELSE && !as_else_if()) ? AS_ELSE : type;
 }
 
+/* the next else / of / end of a block of `type` (fetched): its keyword, or -1 after the error
+   (missing end, or a part that cannot be there) */
+static int as_next_part(as_state_t *s, uint8_t type)
+{
+	int k = as_hop(s);
+
+	if (k == AS_K_END) {
+		return k;
+	}
+
+	if (k < 0) {
+		return as_error(s, "missing end");
+	}
+
+	return (as_part(s, k, type) < 0) ? -1 : k;
+}
+
 /* past the end of the current block of `type` (its else / of parts passed over) */
 static int as_over(as_state_t *s, uint8_t type)
 {
 	for (;;) {
-		int k = as_hop(s);
+		int k = as_next_part(s, type);
 
-		if (k == AS_K_END) {
-			return 0;
-		}
-
-		if (k < 0) {
-			return as_error(s, "missing end");
-		}
-
-		if (as_part(s, k, type) < 0) {
-			return -1;
+		if (k == AS_K_END || k < 0) {
+			return (k < 0) ? -1 : 0;
 		}
 
 		type = as_after(k, type);
@@ -950,7 +967,12 @@ static int as_term(unsigned int *i)
 	char *b = as_word(k + 2u);
 
 	if (strcmp(op, "in") == 0) {
-		char *d = strstr(b, "..");
+		/* the first "..": strchr, as strstr links ~1.1 KB of libc for this one search */
+		char *d = b;
+
+		while ((d = strchr(d, '.')) != NULL && d[1] != '.') {
+			d++;
+		}
 		as_num_t lo;
 
 		if (d == NULL) {
@@ -1048,18 +1070,10 @@ static int as_else(as_state_t *s)
 static int as_if_false(as_state_t *s)
 {
 	for (;;) {
-		int k = as_hop(s);
+		int k = as_next_part(s, AS_IF);
 
-		if (k == AS_K_END) {
-			return 0;
-		}
-
-		if (k < 0) {
-			return as_error(s, "missing end");
-		}
-
-		if (as_part(s, k, AS_IF) < 0) {
-			return -1;
+		if (k == AS_K_END || k < 0) {
+			return (k < 0) ? -1 : 0;
 		}
 
 		if (as_words(s) < 0) {
@@ -1087,18 +1101,10 @@ static int as_case(as_state_t *s)
 	x[sizeof(x) - 1u] = '\0';
 
 	for (;;) {
-		int k = as_hop(s);
+		int k = as_next_part(s, AS_CASE);
 
-		if (k == AS_K_END) {
-			return 0;
-		}
-
-		if (k < 0) {
-			return as_error(s, "missing end");
-		}
-
-		if (as_part(s, k, AS_CASE) < 0) {
-			return -1;
+		if (k == AS_K_END || k < 0) {
+			return (k < 0) ? -1 : 0;
 		}
 
 		if (k == AS_K_ELSE) {
@@ -2073,11 +2079,11 @@ static task_t *as_started; /* the task as_new() made last */
 static int as_new(const char *name, as_reader_t read, const char *src, const char *path, int argc,
 		  char *const argv[])
 {
-	char cwd[AS_PATH_MAX];
+	char cwd[AS_PATH_MAX + 1u]; /* up to AS_PATH_MAX - 1 characters, the '/' and the 0 */
 
 	cwd[0] = '\0';
 
-	if (src == NULL && path[0] != '/' && getcwd(cwd, sizeof(cwd)) != NULL && cwd[1] != '\0') {
+	if (src == NULL && path[0] != '/' && getcwd(cwd, AS_PATH_MAX) != NULL && cwd[1] != '\0') {
 		strcat(cwd, "/"); /* not after "/" */
 	}
 
@@ -2128,6 +2134,7 @@ static int as_new(const char *name, as_reader_t read, const char *src, const cha
 
 /* --------------------------------- public --------------------------------- */
 
+#ifndef ARGSCRIPT_NO_TEXT
 int argscript_start(const char *name, const char *source)
 {
 	if (name == NULL || source == NULL) {
@@ -2136,6 +2143,7 @@ int argscript_start(const char *name, const char *source)
 
 	return as_new(name, as_read_text, source, NULL, 0, NULL);
 }
+#endif
 
 int argscript_run(const char *name, const char *path, int argc, char *const argv[])
 {

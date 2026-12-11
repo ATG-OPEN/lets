@@ -75,8 +75,8 @@ enum byte8_rx_status {
  */
 struct byte8_session {
 	uint8_t mode;	   /**< BYTE8_STANDARD_MODE or BYTE8_CRC16_MODE. */
+	uint8_t rx_status; /**< enum byte8_rx_status (next to mode: no padding). */
 	uint16_t crc;	   /**< CRC of the packet being received. */
-	uint8_t rx_status; /**< enum byte8_rx_status. */
 
 	int rx_last_header_symbol; /**< Index of the next replaced 0xFF. */
 	int rx_pointer;		   /**< Data bytes received so far. */

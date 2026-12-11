@@ -420,23 +420,10 @@ static int ft_open(ft_t *ft, const char *path, uint32_t size, uint32_t crc, uint
 		return ft_status(a, FT_IO);
 	}
 
+	uint32_t resume = 0; /* a device: from 0 */
+
 	if (dev == 1) {
-		if (++ft->handles == 0) {
-			ft->handles = 1;
-		}
-
-		ft->handle = ft->handles;
-		ft->size = size;
-		ft->crc = crc;
-		ft->done = 0;
-		ft->dev = 1;
-		ft->dev_crc = 0;
-		strcpy(ft->target, path);
-		a[1] = FT_OK;
-		a[2] = ft->handle;
-		put32(a + 3, 0);
-
-		return 7;
+		goto take;
 	}
 
 	if (ft->ops->stat(ft->ctx, path, &kind, &have) == 0 && kind != FT_KIND_FILE) {
@@ -458,8 +445,6 @@ static int ft_open(ft_t *ft, const char *path, uint32_t size, uint32_t crc, uint
 	}
 
 	/* a temporary file of this path, size and CRC (by its name): resume after what it holds */
-	uint32_t resume = 0;
-
 	if (ft->ops->stat(ft->ctx, temp, &kind, &have) == 0) {
 		if (kind == FT_KIND_FILE && have <= size) {
 			resume = have;
@@ -468,6 +453,7 @@ static int ft_open(ft_t *ft, const char *path, uint32_t size, uint32_t crc, uint
 		}
 	}
 
+take: /* the handle, for a file and a device alike */
 	if (++ft->handles == 0) {
 		ft->handles = 1;
 	}
@@ -476,6 +462,8 @@ static int ft_open(ft_t *ft, const char *path, uint32_t size, uint32_t crc, uint
 	ft->size = size;
 	ft->crc = crc;
 	ft->done = resume;
+	ft->dev = (uint8_t)(dev == 1);
+	ft->dev_crc = 0;
 	strcpy(ft->target, path);
 
 	a[1] = FT_OK;
@@ -602,6 +590,14 @@ int ft_request(ft_t *ft, const char *peer, uint32_t now, const uint8_t *req, uns
 
 	if (peer == NULL) {
 		peer = "";
+	}
+
+	/* a peer name ft->peer cannot hold (FT_PEER_MAX - 1 characters): refused, nothing changed.
+	   Kept cut it never matched again (each request ended the login and an open write), and a
+	   shorter compare would let two peers of the same first 63 characters share one login */
+	if (strlen(peer) >= FT_PEER_MAX) {
+		a[0] = (uint8_t)(req[0] | 0x80u);
+		return ft_status(a, FT_REFUSED);
 	}
 
 	/* a new peer, or a long silence: what the last one had ends */

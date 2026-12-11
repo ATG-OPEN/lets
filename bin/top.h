@@ -36,4 +36,7 @@
  */
 int top(void *args, int argc, char *argv[]);
 
+/** "/proc/N" into @p buf (at least 8 bytes), for a slot @p k < 100; returns @p buf. kill uses it too. */
+char *top_proc_path(char *buf, unsigned int k);
+
 #endif /* TOP_H */

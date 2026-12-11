@@ -225,7 +225,12 @@ static int checks_task(void *arg, uint64_t now)
 	const char *a;
 
 	if (stage == 0) {
-		static const char words[] = "# test\nskip pdu board\nchannel# ch#en\nall_channels ch1en ch2en\n"
+		/* a long line first (54+ characters): nn -x's scratch line then reaches the whole
+		   finished nn_t below its answer (model, work, act on a PIC24), which the task's end
+		   must not close or free */
+		static const char words[] = "# test\nskip pdu board\n"
+					    "spare_group spare1 spare2 spare3 spare4 spare5 spare6 spare7 spare8\n"
+					    "channel# ch#en\nall_channels ch1en ch2en\n"
 					    "voltage vout\n@V vout\n";
 
 		CHECK(copy_model() == 0 && copy_card() == 0 && put_file(NN_WORDS, words, sizeof(words) - 1) == 0);
@@ -297,6 +302,37 @@ static int checks_task(void *arg, uint64_t now)
 			return 1;
 		CHECK(vals[1] == 1.0f);         /* inverse follows ch3en (0 now) */
 		CHECK(nn_act("cancel", 0, pending, scratch) == 0 && !task_runs("follow") && !task_runs("rule"));
+		/* a delay longer than an int of ms on a PIC24 (32.767 s): slept 30 s at a time, done on
+		   time (a 16-bit int made it negative and the task ended at once, nothing done) */
+		vals[2] = 0.0f;
+		CHECK(nn_act("on channel3 after 40000", 1, pending, scratch) == 0 && task_runs("pulse"));
+		t0 = fake_us;
+		stage = 40;
+		return 1;
+	}
+	if (stage == 40) {
+		if (task_runs("pulse") && fake_us - t0 < 120000000u) {
+			fake_us += 1000000u; /* a second a call: the kernel sleeps in fake time */
+			return 1;
+		}
+		CHECK(vals[2] == 1.0f && fake_us - t0 > 38000000u && fake_us - t0 < 45000000u);
+		vals[2] = 0.0f;
+		/* node descriptions (/cfg/nodes here /user/nodes; desc): help, and nn finding nodes by
+		   their words ("port power" -> every port power node; "port power 4" -> that one) */
+		CHECK(system("desc ch3en port power 3, DB9 link 3") == 0 && system("desc ch4en port power 4, DB9 link 4") == 0 &&
+		      system("desc vout input voltage V") == 0 && system("desc ch4en port power 4, DB9 J10") == 0);
+		CHECK(system("desc ch4en") == 0 && system("desc nothing") == -1 && system("help ch3en") == 0);
+		{
+			char d[40];
+
+			CHECK(vfs_node_desc("ch4en", d, sizeof(d)) > 0 && strcmp(d, "port power 4, DB9 J10") == 0);
+			CHECK(vfs_node_desc("ch3", d, sizeof(d)) < 0);  /* the whole name only */
+		}
+		vals[2] = vals[3] = 1.0f;
+		CHECK(nn_act("off port_power", 1, pending, scratch) == 0 && vals[2] == 0.0f && vals[3] == 0.0f);
+		CHECK(nn_act("on port_power4", 1, pending, scratch) == 0 && vals[3] == 1.0f && vals[2] == 0.0f);
+		CHECK(nn_act("on port_power9", 1, pending, scratch) < 0 && nn_act("on garden_light", 1, pending, scratch) < 0);
+		CHECK(system("desc ch3en -") == 0 && nn_act("on port_power3", 1, pending, scratch) < 0 && vals[2] == 0.0f);
 		/* nn -i: a chat at a shell (here a link shell, as drn-sh's); not from a program */
 		CHECK(system("nn -i") != 0);
 		CHECK(vfs_node_create("sh", true, &link_io, &sh) >= 0);

@@ -78,12 +78,11 @@ void pin_pic24_lock_pps(void)
 #define SLOTS 16
 
 typedef struct {
-	uint8_t used, an, rms;
+	uint8_t used, an, rms, have;    /* the bytes together: no padding (have: done is set) */
 	uint16_t window;                /* ticks */
 	uint16_t start;                 /* tick of the window's start */
 	pin_acc_t acc;
 	pin_acc_t done;               /* the last finished window (read with T4IE off) */
-	uint8_t have;
 } slot_t;
 
 static slot_t slot[SLOTS];
@@ -165,6 +164,10 @@ static int slot_add(uint8_t an, uint8_t rms, uint16_t ms)
 		if (slot[i].used)
 			continue;
 		IEC1bits.T4IE = 0;
+		/* a conversion started for this slot's last channel: its result must not land in the
+		   new point's window (the next tick skips it) */
+		if (current == i)
+			current = 0xFF;
 		slot[i].an = an;
 		slot[i].rms = rms;
 		slot[i].window = (uint16_t)((uint32_t)ms * 1000u / TICK_US);
@@ -238,6 +241,15 @@ static int pt_setup(const pin_point_t *pt)
 		return 0;
 	case PIN_MODE_BUS:
 		m = pin_point_mask(pt);
+		if (pt->flags & PIN_F_IN) {
+			/* an input bus: no pin driven (first), digital, no open drain, the pull asked for */
+			*r->tris |= m;
+			*r->ans &= (uint16_t)~m;
+			*r->odc &= (uint16_t)~m;
+			if (pt->flags & PIN_F_PU) *r->cnpu |= m; else *r->cnpu &= (uint16_t)~m;
+			if (pt->flags & PIN_F_PD) *r->cnpd |= m; else *r->cnpd &= (uint16_t)~m;
+			return 0;
+		}
 		*r->cnpu &= (uint16_t)~m;
 		*r->cnpd &= (uint16_t)~m;
 		*r->ans &= (uint16_t)~m;
@@ -293,7 +305,8 @@ static int pt_read(const pin_point_t *pt)
 	case PIN_MODE_OUT:
 		return (*r->lat & m) != 0;
 	case PIN_MODE_BUS:
-		return (int)((*r->lat & pin_point_mask(pt)) >> pt->bit);
+		/* an input bus: the pins' levels, all from one PORT read; an output bus: its latch */
+		return (int)((((pt->flags & PIN_F_IN) ? *r->port : *r->lat) & pin_point_mask(pt)) >> pt->bit);
 	case PIN_MODE_ADC:
 	case PIN_MODE_RMS:
 		return slot_read(pt->an);
@@ -318,7 +331,7 @@ static int pt_write(const pin_point_t *pt, int raw)
 		if (raw > 0) *r->lat |= m; else *r->lat &= (uint16_t)~m;
 		return 0;
 	}
-	if (pt->mode == PIN_MODE_BUS) {
+	if (pt->mode == PIN_MODE_BUS && !(pt->flags & PIN_F_IN)) {
 		m = pin_point_mask(pt);
 		if (raw < 0)
 			raw = 0;
@@ -358,7 +371,7 @@ static void pt_release(const pin_point_t *pt)
 	*r->odc &= (uint16_t)~m;
 }
 
-static const pin_port_t pic24 = {pt_setup, pt_read, pt_write, pt_release};
+static const pin_port_t pic24 = {pt_setup, pt_read, pt_write, pt_release, 1}; /* bus_in: yes */
 
 const pin_port_t *pin_pic24_port(unsigned long f)
 {

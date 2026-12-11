@@ -42,7 +42,7 @@ enum { S_EMBED, S_CONV, S_WORDS, S_SENTENCE, S_DONE };
 
 const char *const nn_tag_names[NN_TAGS] = { "O", "OBJ", "VAL", "UNIT", "COBJ", "CVAL", "CUNIT", "DVAL", "DUNIT",
 					     "COUNT", "WVAL", "WUNIT" };
-static const char *const act_names[NN_ACTS] = { "unknown", "on", "off", "toggle", "get", "set", "pulse", "list",
+const char *const nn_act_names[NN_ACTS] = { "unknown", "on", "off", "toggle", "get", "set", "pulse", "list",
 						"follow", "inverse", "cancel" };
 static const char *const cond_names[NN_CONDS] = { "", ">", "<", "=" };
 
@@ -319,22 +319,23 @@ static int join(nn_t *n, uint8_t tag)
 }
 
 typedef struct {
-	const char *name, *unit;
+	const char *name;
+	char unit;              /* V A C % W, or m: ms (a char, not a string: 4 B an entry, not 6) */
 	int8_t scale;           /* 0: x1, -1: /1000, 1: x1000, 2: x60000, 3: x3600000 */
 } unit_t;
 
 static const unit_t units[] = {
-	{ "v", "V", 0 }, { "volt", "V", 0 }, { "volts", "V", 0 }, { "vdc", "V", 0 }, { "vac", "V", 0 },
-	{ "mv", "V", -1 }, { "millivolt", "V", -1 }, { "millivolts", "V", -1 },
-	{ "a", "A", 0 }, { "amp", "A", 0 }, { "amps", "A", 0 }, { "ampere", "A", 0 }, { "amperes", "A", 0 },
-	{ "ma", "A", -1 }, { "milliamp", "A", -1 }, { "milliamps", "A", -1 },
-	{ "c", "C", 0 }, { "deg", "C", 0 }, { "degree", "C", 0 }, { "degrees", "C", 0 }, { "celsius", "C", 0 },
-	{ "%", "%", 0 }, { "percent", "%", 0 }, { "pct", "%", 0 },
-	{ "w", "W", 0 }, { "watt", "W", 0 }, { "watts", "W", 0 },
-	{ "ms", "ms", 0 }, { "msec", "ms", 0 }, { "millisecond", "ms", 0 }, { "milliseconds", "ms", 0 },
-	{ "s", "ms", 1 }, { "sec", "ms", 1 }, { "secs", "ms", 1 }, { "second", "ms", 1 }, { "seconds", "ms", 1 },
-	{ "m", "ms", 2 }, { "min", "ms", 2 }, { "mins", "ms", 2 }, { "minute", "ms", 2 }, { "minutes", "ms", 2 },
-	{ "h", "ms", 3 }, { "hr", "ms", 3 }, { "hour", "ms", 3 }, { "hours", "ms", 3 },
+	{ "v", 'V', 0 }, { "volt", 'V', 0 }, { "volts", 'V', 0 }, { "vdc", 'V', 0 }, { "vac", 'V', 0 },
+	{ "mv", 'V', -1 }, { "millivolt", 'V', -1 }, { "millivolts", 'V', -1 },
+	{ "a", 'A', 0 }, { "amp", 'A', 0 }, { "amps", 'A', 0 }, { "ampere", 'A', 0 }, { "amperes", 'A', 0 },
+	{ "ma", 'A', -1 }, { "milliamp", 'A', -1 }, { "milliamps", 'A', -1 },
+	{ "c", 'C', 0 }, { "deg", 'C', 0 }, { "degree", 'C', 0 }, { "degrees", 'C', 0 }, { "celsius", 'C', 0 },
+	{ "%", '%', 0 }, { "percent", '%', 0 }, { "pct", '%', 0 },
+	{ "w", 'W', 0 }, { "watt", 'W', 0 }, { "watts", 'W', 0 },
+	{ "ms", 'm', 0 }, { "msec", 'm', 0 }, { "millisecond", 'm', 0 }, { "milliseconds", 'm', 0 },
+	{ "s", 'm', 1 }, { "sec", 'm', 1 }, { "secs", 'm', 1 }, { "second", 'm', 1 }, { "seconds", 'm', 1 },
+	{ "m", 'm', 2 }, { "min", 'm', 2 }, { "mins", 'm', 2 }, { "minute", 'm', 2 }, { "minutes", 'm', 2 },
+	{ "h", 'm', 3 }, { "hr", 'm', 3 }, { "hour", 'm', 3 }, { "hours", 'm', 3 },
 };
 
 static const unit_t *unit_of(nn_t *n, uint8_t tag)
@@ -446,7 +447,7 @@ static void compose(nn_t *n)
 		puts_(n, "unknown");
 		return;
 	}
-	puts_(n, act_names[n->act_class]);
+	puts_(n, nn_act_names[n->act_class]);
 	if (n->act_class == NN_A_LIST || n->act_class == NN_A_CANCEL)
 		return;
 	put(n, " ", 1);
@@ -483,9 +484,9 @@ static void compose(nn_t *n)
 
 		puts_(n, " if ");
 		if (!join(n, NN_COBJ)) {
-			if (u && strcmp(u->unit, "ms") != 0) {
+			if (u && u->unit != 'm') {
 				put(n, "@", 1);
-				puts_(n, u->unit);
+				put(n, &u->unit, 1);
 			} else {
 				put(n, "-", 1);
 			}

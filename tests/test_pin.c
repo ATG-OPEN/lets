@@ -129,10 +129,30 @@ static void rules(void)
 	CHECK(add("pe RE2 bus 3 9", &why) < 0);				 /* 9 > 2^3 - 1 */
 	CHECK(add("pe RE2 bus 2.5", &why) < 0);
 	CHECK(add("pe RE1 bus 2", &why) < 0 && strstr(why, "taken")); /* RE1 is ch2's */
+	CHECK(add("wide RB0 bus 16", &why) < 0 && add("wide RB0 bus 16 in", &why) < 0);   /* 15 at most */
 	CHECK((i = add("pe RE2 bus 2 3", &why)) >= 0 && pts[i].mode == PIN_MODE_BUS && pts[i].width == 2 &&
 	      pts[i].arg == 3 && pin_point_mask(&pts[i]) == 0x000Cu && (p.taken[4] & 0x000Cu) == 0x000Cu);
 	pin_drop_last(&p);
 	CHECK((p.taken[4] & 0x000Cu) == 0);
+	/* bus in: N pins read as one value; pu/pd only with in, od and VALUE not with it */
+	CHECK((i = add("pi RE2 bus 4 in pu", &why)) >= 0 && pts[i].mode == PIN_MODE_BUS && pts[i].width == 4 &&
+	      (pts[i].flags & (PIN_F_IN | PIN_F_PU)) == (PIN_F_IN | PIN_F_PU) && !(pts[i].flags & PIN_F_PD) &&
+	      pts[i].arg == 0 && (p.taken[4] & 0x003Cu) == 0x003Cu);
+	pin_drop_last(&p);
+	CHECK((i = add("pi RE2 bus 4 in", &why)) >= 0 && (pts[i].flags & PIN_F_IN) && !(pts[i].flags & (PIN_F_PU | PIN_F_PD)));
+	pin_drop_last(&p);
+	CHECK(add("pi RE2 bus 4 in od", &why) < 0 && strstr(why, "in [pu|pd]"));
+	CHECK(add("pi RE2 bus 4 in 3", &why) < 0);
+	CHECK(add("pi RE2 bus 4 3 in", &why) < 0);
+	CHECK(add("pi RE2 bus 4 pu", &why) < 0);
+	CHECK(add("pi RE2 bus 4 od pd", &why) < 0);
+	CHECK(add("pi RE2 bus 4 in pu pd", &why) < 0 && strstr(why, "not both"));
+	CHECK(add("pi RE1 bus 4 in", &why) < 0 && strstr(why, "taken")); /* RE1 is ch2's */
+	CHECK((p.taken[4] & 0x003Cu) == 0);
+	/* number words: decimal, sign, exponent; not hex or trailing text */
+	CHECK((i = add("ve RB9 adc 2e1 -0.5", &why)) >= 0 && pts[i].k == 20.0f && pts[i].offset == -0.5f);
+	pin_drop_last(&p);
+	CHECK(add("ve RB9 adc 0x10", &why) < 0 && add("ve RB9 adc 2v", &why) < 0 && add("ve RB9 adc -", &why) < 0);
 	/* full */
 	pin_set_init(&p, &test_caps, pts, 1);
 	CHECK(add("a RE0 out", &why) == 0 && add("b RE1 out", &why) < 0 && strstr(why, "room"));
@@ -181,11 +201,18 @@ static void math(void)
 	i = add("o RE7 out 1 od", &why);
 	pin_describe(&pts[i], line, sizeof(line));
 	CHECK(strstr(line, "out 1 od") != NULL);
+	i = add("bi RD4 bus 4 in pu", &why);
+	pin_describe(&pts[i], line, sizeof(line));
+	CHECK(strstr(line, "bus 4 pins in pu") != NULL);
+	i = add("bo RE2 bus 2 od", &why);
+	pin_describe(&pts[i], line, sizeof(line));
+	CHECK(strstr(line, "bus 2 pins od") != NULL && strstr(line, " in") == NULL);
 }
 
 /* ----------------------------- a fake MCU port ----------------------------- */
 
 static uint16_t lat[PIN_PORTS], tris[PIN_PORTS] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
+static uint16_t portv[PIN_PORTS], pulls[PIN_PORTS]; /* the pins' levels (PORT), pulled-up pins */
 static int duty[2], setups, releases, refuse_setup;
 static int cs_writes; /* writes of the chip select pin (RB14) */
 
@@ -196,6 +223,12 @@ static int fp_setup(const pin_point_t *pt)
 	setups++;
 	if (refuse_setup)
 		return -1;
+	if (pt->mode == PIN_MODE_BUS && (pt->flags & PIN_F_IN)) {
+		/* as port/pic24/pin.c: inputs, the latch untouched, the pull asked for */
+		tris[pt->port] |= m;
+		pulls[pt->port] = (pt->flags & PIN_F_PU) ? (uint16_t)(pulls[pt->port] | m) : (uint16_t)(pulls[pt->port] & ~m);
+		return 0;
+	}
 	if (pt->mode == PIN_MODE_OUT || pt->mode == PIN_MODE_BUS) {
 		uint16_t v = (pt->mode == PIN_MODE_BUS) ? (uint16_t)(pt->arg << pt->bit) : (pt->flags & PIN_F_HIGH) ? m : 0;
 
@@ -211,7 +244,7 @@ static int fp_read(const pin_point_t *pt)
 	case PIN_MODE_OUT:
 		return (lat[pt->port] >> pt->bit) & 1;
 	case PIN_MODE_BUS:
-		return (lat[pt->port] & pin_point_mask(pt)) >> pt->bit;
+		return (((pt->flags & PIN_F_IN) ? portv[pt->port] : lat[pt->port]) & pin_point_mask(pt)) >> pt->bit;
 	case PIN_MODE_ADC:
 		return 2048;
 	case PIN_MODE_RMS:
@@ -230,7 +263,7 @@ static int fp_write(const pin_point_t *pt, int raw)
 		duty[pt->unit] = raw;
 		return 0;
 	}
-	if (pt->mode == PIN_MODE_BUS) {
+	if (pt->mode == PIN_MODE_BUS && !(pt->flags & PIN_F_IN)) {
 		lat[pt->port] = (uint16_t)((lat[pt->port] & ~m) | (((uint16_t)raw << pt->bit) & m));
 		return 0;
 	}
@@ -248,7 +281,9 @@ static void fp_release(const pin_point_t *pt)
 	tris[pt->port] |= pin_point_mask(pt);
 }
 
-static const pin_port_t fake_port = {fp_setup, fp_read, fp_write, fp_release};
+static const pin_port_t fake_port = {fp_setup, fp_read, fp_write, fp_release, 1};
+/* a port from before bus_in (its initializer leaves it out: 0) */
+static const pin_port_t old_port = {.setup = fp_setup, .read = fp_read, .write = fp_write, .release = fp_release};
 
 static float get(const char *node)
 {
@@ -295,6 +330,12 @@ static void command(void)
 	CHECK(system("pin pe RE2 bus 3 5") == 0 && ((lat[4] >> 2) & 7) == 5 && put("/dev/pe", 2.0f) == 4 &&
 	      ((lat[4] >> 2) & 7) == 2 && get("/dev/pe") == 2.0f);
 	CHECK(system("pin in1 RB2 in pu") == 0 && get("/dev/in1") == 1.0f);
+	/* an input bus: RD4..RD7 read together from PORT, pulled up, never written */
+	portv[3] = 0x00A5u;
+	CHECK(system("pin bi RD4 bus 4 in pu") == 0 && (tris[3] & 0x00F0u) == 0x00F0u && (pulls[3] & 0x00F0u) == 0x00F0u);
+	CHECK(get("/dev/bi") == 10.0f && put("/dev/bi", 3.0f) < 0 && system("bi 3") == -1 && get("/dev/bi") == 10.0f);
+	CHECK(system("bi") == 0 && (lat[3] & 0x00F0u) == 0);
+	CHECK(system("pin bx RE5 bus 2 in od") == -1 && open("/dev/bx", O_RDONLY, 0) < 0);
 	/* refused: nothing made */
 	CHECK(system("pin led1 RE1 out") == -1 && system("pin x RE0 in") == -1 && system("pin x RD9 out") == -1);
 	CHECK(open("/dev/x", O_RDONLY, 0) < 0);
@@ -316,8 +357,8 @@ static void command(void)
 	CHECK(system("pin sck RF5 out") == -1);
 	/* the list, help */
 	CHECK(system("pin") == 0 && system("pin -h") == 0 && system("pin -x") == -1);
-	CHECK(pin_points()->n == 7);
-	/* PIN_MAX (9 in this test); the last one the SPI chip's select */
+	CHECK(pin_points()->n == 8);
+	/* PIN_MAX (10 in this test); the last one the SPI chip's select */
 	CHECK(system("pin p8 RE6 out") == 0 && system("pin cs3 RB14 out 1") == 0 && system("pin p9 RE5 out") == -1);
 	/* a point declared in C under the old names */
 	CHECK(gpa_register_node("old", &old_point) == 0 && get("/dev/old") == 35.0f);
@@ -525,8 +566,27 @@ static int checks_task(void *arg, uint64_t now)
 
 		for (char *p = slow; (p = strstr(p, " = ")) != NULL; p++)
 			lines++;
-		CHECK(lines == pin_points()->n && lines == 9);
+		CHECK(lines == pin_points()->n && lines == 10);
+		CHECK(strstr(slow, "bi              RD4   bus 4 pins in pu = 10\n") != NULL);
 		CHECK(strstr(slow, "led1 ") == slow && strstr(slow, "cs3 ") != NULL && slow[slow_n - 1] == '\n');
+		/* -o with a delay longer than an int of ms on a PIC24 (32.767 s): 40 s, then 1 (it
+		   ended at once, nothing written, when the sleep was 40000 in 16 bits); slept in 30 s
+		   pieces, here a second of fake time a call, so the end is within a second or so */
+		CHECK(system("led1 0") == 0 && system("led1 -o 1 40 1") == 0 && task_named("led1"));
+		t0 = fake_us;
+		stage = 4;
+		return 1;
+	}
+	if (stage == 4) {
+		if (task_named("led1") && fake_us - t0 < 120000000u) {
+			fake_us += 1000000u; /* a second a call: the kernel sleeps in fake time */
+			return 1;
+		}
+		CHECK((lat[4] & 1) && fake_us - t0 > 38000000u && fake_us - t0 < 45000000u);
+		/* a port that does not know an input bus (no bus_in): refused, nothing made */
+		pin_initialize(&test_caps, &old_port);
+		CHECK(system("pin bj RD4 bus 4 in") == -1 && pin_points()->n == 0 && open("/dev/bj", O_RDONLY, 0) < 0);
+		CHECK(system("pin bk RE2 bus 2") == 0);
 		fprintf(stderr, "pin: %d checks, %d failed\n", checks, fails);
 		exit(fails ? 1 : 0);
 	}

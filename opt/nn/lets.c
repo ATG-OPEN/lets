@@ -59,7 +59,8 @@ typedef struct {
 	struct timespec t0;
 } run_t;
 
-/* nn -x works in the finished nn_t below its answer (act.c): no heap while it is still taken */
+/* nn -x works in the finished nn_t below its answer (act.c): no heap while it is still taken. The
+   scratch may cover every field before answer (model, work, act too: finish() clears them) */
 typedef char act_scratch_fits[offsetof(nn_t, answer) >= NN_ACT_SCRATCH ? 1 : -1];
 
 static node_t *node;
@@ -94,8 +95,14 @@ static void finish(run_t *r, int ok)
 		}
 		printf("%s   (%u ms)\n", r->n.answer, (unsigned)node->ms);
 	}
-	if (r->act && ok)
+	if (r->act && ok) {
 		nn_act(node->answer, r->yes, node->pending, &r->n);
+		/* nn_act() used the nn_t as its scratch, model, work and act too (a long words-file line
+		   reaches them): ended()'s nn_stop() must not close or free what is there now. nn_step()
+		   closed and freed them before the answer, so nothing is lost */
+		r->n.model = r->n.work = -1;
+		r->n.act = NULL;
+	}
 	node->done = 1;
 	node->busy = 0;
 }
@@ -415,8 +422,9 @@ static int nn_command(void *args, int argc, char *argv[])
 				printf("nn -i: only typed at a shell\n");
 				return -1;
 			}
-			printf(yes ? "nn: chat, each sentence done at once; exit or Ctrl-C leaves\n"
-				   : "nn: chat, each sentence asked first (y does it, n drops it); exit or Ctrl-C leaves\n");
+			/* "%s": a literal format, so smart-io links no full vfprintf */
+			printf("%s", yes ? "nn: chat, each sentence done at once; exit or Ctrl-C leaves\n"
+					 : "nn: chat, each sentence asked first (y does it, n drops it); exit or Ctrl-C leaves\n");
 			return 0;
 		}
 		if (i < argc && argv[i][0] == '-') {

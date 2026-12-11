@@ -79,6 +79,7 @@ static int tfsvfs_dir(void *fs, uint16_t *index, char *name, vfs_info_t *info)
 typedef struct tfsvfs_file {
 	tfs_file_t f; /* first: the vfs passes this pointer as the file */
 	struct tfsvfs_file *next;
+	int16_t old; /* the entry an O_TRUNC write replaces at its close, or -1 */
 } tfsvfs_file_t;
 
 static tfsvfs_file_t *tfsvfs_files;
@@ -90,6 +91,18 @@ static bool tfsvfs_busy(tfs_t *fs, const char *name)
 
 	for (tfsvfs_file_t *o = tfsvfs_files; e >= 0 && o != NULL; o = o->next) {
 		if (o->f.fs == fs && o->f.entry == (uint8_t)e) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/* another handle has entry @p e open */
+static bool tfsvfs_entry_open(const tfsvfs_file_t *file, int e)
+{
+	for (tfsvfs_file_t *o = tfsvfs_files; e >= 0 && o != NULL; o = o->next) {
+		if (o != file && o->f.fs == file->f.fs && o->f.entry == (uint8_t)e) {
 			return true;
 		}
 	}
@@ -129,6 +142,9 @@ static void *tfsvfs_open(void *fs, const char *name, int flags)
 		mode |= TFS_TRUNC;
 	}
 
+	/* the file an O_TRUNC write replaces at its close (a directory scan: only for O_TRUNC) */
+	int e = (flags & O_TRUNC) ? tfs_entry(fs, name) : -1;
+
 	tfsvfs_file_t *o = malloc(sizeof(tfsvfs_file_t));
 
 	if (o == NULL || tfs_open(fs, &o->f, name, mode) < 0) {
@@ -136,6 +152,7 @@ static void *tfsvfs_open(void *fs, const char *name, int flags)
 		return NULL;
 	}
 
+	o->old = (int16_t)((flags & O_TRUNC) ? e : -1);
 	o->next = tfsvfs_files;
 	tfsvfs_files = o;
 
@@ -159,6 +176,17 @@ static int32_t tfsvfs_seek(void *file, int32_t offset, int whence)
 
 static int tfsvfs_close(void *file)
 {
+	tfsvfs_file_t *o = file;
+
+	/* an O_TRUNC write drops the old file at its close and frees its blocks: while another
+	   handle still has that file open (read while it is replaced; ed closes its reader first)
+	   the new one is not committed, as rm and mv are refused then (tfsvfs_busy) */
+	if (tfsvfs_entry_open(o, o->old)) {
+		tfs_abort(file);
+		tfsvfs_forget(o);
+		return -1;
+	}
+
 	int r = tfs_close(file);
 
 	tfsvfs_forget(file);
@@ -200,7 +228,7 @@ static const char *tfsvfs_source(void *fs)
 	return vfs_blk_name(((tfs_t *)fs)->blk);
 }
 
-vfs_fs_type_t vfs_tfs_type = {
+const vfs_fs_type_t vfs_tfs_type = {
 	.name = "tfs",
 	.mount = tfsvfs_mount,
 	.umount = tfsvfs_umount,

@@ -120,9 +120,10 @@ typedef struct {
 				then "line too long"; nothing of it runs */
 	uint8_t escape;	     /* 0, or 1 after ESC, 2 after ESC [ */
 	uint8_t idle;	     /* polls with no input, on a link */
+	char quit;	     /* a key that stops it too (shell_wait_key(): `q` of top -d), 0 none
+				(here, next to the bytes: no padding) */
 	task_t *wait;	     /* a task a command left running: no prompt, no input until it ends */
 	int (*wait_entry)(void *arg, uint64_t system_time); /* its function: the slot may be reused */
-	char quit;	     /* a key that stops it too (shell_wait_key(): `q` of top -d), 0 none */
 #if SHELL_HISTORY > 0
 	char (*history)[SHELL_BUFFER_SIZE]; /* [0] is the newest; from the heap, on first use */
 	int recalled;			    /* 0: the line is new, k: history[k - 1] is shown */
@@ -744,8 +745,9 @@ void shell_names_set(shell_names_t names)
 	shell_names = (names != NULL) ? names : shell_node_names;
 }
 
-/* what Tab found so far: the names that start with what is typed */
-static struct {
+/* what Tab found so far: the names that start with what is typed (on shell_complete()'s stack,
+   only while Tab runs; shell_candidate() reaches it through shell_tab) */
+typedef struct {
 	const char *typed;   /* the part being completed (after the last ' ' or '/') */
 	unsigned int length; /* its characters */
 	bool listing;	     /* second pass: print the names */
@@ -753,32 +755,36 @@ static struct {
 	unsigned int common; /* characters all of them share */
 	bool dir;	     /* the one match is a directory */
 	char first[VFS_NODE_NAME_MAX]; /* the first match */
-} shell_tab;
+} shell_tab_t;
+
+static shell_tab_t *shell_tab;
 
 static bool shell_candidate(const char *name, bool dir)
 {
-	if (strncmp(name, shell_tab.typed, shell_tab.length) != 0) {
+	shell_tab_t *t = shell_tab;
+
+	if (strncmp(name, t->typed, t->length) != 0) {
 		return false;
 	}
 
-	if (shell_tab.listing) {
+	if (t->listing) {
 		shell_print(name);
 		shell_print(dir ? "/  " : "  ");
 		return true;
 	}
 
-	if (shell_tab.matches++ == 0) {
-		strncpy(shell_tab.first, name, sizeof(shell_tab.first) - 1);
-		shell_tab.first[sizeof(shell_tab.first) - 1] = '\0';
-		shell_tab.common = strlen(shell_tab.first);
-		shell_tab.dir = dir;
+	if (t->matches++ == 0) {
+		strncpy(t->first, name, sizeof(t->first) - 1);
+		t->first[sizeof(t->first) - 1] = '\0';
+		t->common = strlen(t->first);
+		t->dir = dir;
 	} else {
-		unsigned int k = shell_tab.length;
+		unsigned int k = t->length;
 
-		while (k < shell_tab.common && name[k] == shell_tab.first[k]) {
+		while (k < t->common && name[k] == t->first[k]) {
 			k++;
 		}
-		shell_tab.common = k;
+		t->common = k;
 	}
 
 	return true;
@@ -802,23 +808,26 @@ static void shell_complete(void)
 
 	shell->buffer[shell->length] = '\0';
 
-	memset(&shell_tab, 0, sizeof(shell_tab));
-	shell_tab.typed = shell->buffer + part;
-	shell_tab.length = shell->length - part;
+	shell_tab_t tab;
+
+	memset(&tab, 0, sizeof(tab));
+	shell_tab = &tab;
+	tab.typed = shell->buffer + part;
+	tab.length = shell->length - part;
 
 	/* the first word, without a path, is a command */
 	bool command = (word == 0 && part == word);
 
 	shell_names(shell->buffer + word, command, shell_candidate);
 
-	if (shell_tab.matches == 0) {
+	if (tab.matches == 0) {
 		return;
 	}
 
-	if (shell_tab.matches == 1 || shell_tab.common > shell_tab.length) {
+	if (tab.matches == 1 || tab.common > tab.length) {
 		/* add the shared part; after a whole name a space, or '/' for a directory */
-		unsigned int add = shell_tab.common - shell_tab.length;
-		const char *rest = shell_tab.first + shell_tab.length;
+		unsigned int add = tab.common - tab.length;
+		const char *rest = tab.first + tab.length;
 
 		if (shell->length + add + 1 >= SHELL_BUFFER_SIZE) {
 			return;
@@ -828,8 +837,8 @@ static void shell_complete(void)
 		shell->length += add;
 		shell_write(rest, add);
 
-		if (shell_tab.matches == 1) {
-			char end = shell_tab.dir ? '/' : ' ';
+		if (tab.matches == 1) {
+			char end = tab.dir ? '/' : ' ';
 
 			shell->buffer[shell->length++] = end;
 			shell_write(&end, 1);
@@ -839,7 +848,7 @@ static void shell_complete(void)
 
 	/* nothing more in common: list the choices, then the line again */
 	shell_print("\r\n");
-	shell_tab.listing = true;
+	tab.listing = true;
 	shell_names(shell->buffer + word, command, shell_candidate);
 	shell_print("\r\n");
 	shell_redraw(0);

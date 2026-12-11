@@ -24,7 +24,9 @@
 #include "nn.h"
 
 #include "vfs/vfs.h"
+#include "lib/args.h" /* args_float(): no libc float scanner */
 
+#include <ctype.h>
 #include <fcntl.h>
 #include <lets-app.h>
 #include <signal.h>
@@ -34,6 +36,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef VFS_NODES
+#define VFS_NODES "/cfg/nodes"          /* the nodes' descriptions (`desc`; vfs.h vfs_node_desc) */
+#endif
 #ifndef NN_WORDS
 #define NN_WORDS "/cfg/nn.words"
 #endif
@@ -58,9 +63,8 @@ typedef struct {                        /* the task "pulse", "rule" or "follow" 
 } job_t;
 
 enum { K_STEPS, K_RULE, K_FOLLOW };
+/* as NN_A_* of nn.h: the words are nn.c's nn_act_names[] */
 enum { A_UNKNOWN, A_ON, A_OFF, A_TOGGLE, A_GET, A_SET, A_PULSE, A_LIST, A_FOLLOW, A_INVERSE, A_CANCEL };
-static const char *const acts[] = { "unknown", "on", "off", "toggle", "get", "set", "pulse", "list", "follow",
-				    "inverse", "cancel" };
 static const char *const tasks[] = { "pulse", "rule", "follow" }; /* by kind */
 
 #define ACT_COUNT_MAX 1000u
@@ -184,7 +188,81 @@ static unsigned split(char *line, char **w, unsigned max)
 	return n;
 }
 
-/* NAME's nodes: from /cfg/nn.words (skip words dropped first), else the node /dev/NAME */
+/* W (lower case) is a word of TEXT: TEXT cut at what is not a letter or digit, any case */
+static int has_word(const char *text, const char *w)
+{
+	size_t n = strlen(w);
+
+	while (*text) {
+		const char *t = text;
+		size_t k = 0;
+
+		while (isalnum((unsigned char)*t))
+			t++;
+		k = (size_t)(t - text);
+		if (k == n) {
+			size_t i = 0;
+
+			while (i < n && tolower((unsigned char)text[i]) == w[i])
+				i++;
+			if (i == n)
+				return 1;
+		}
+		text = *t ? t + 1 : t;
+	}
+	return 0;
+}
+
+/* NAME by the nodes' descriptions (/cfg/nodes, `desc`; owner 2026-12-11: "turn off port power"
+   without knowing the node is pp1): NAME's words (cut at '_' and between letters and digits:
+   port_power2 is port, power, 2) must all be words of a node's description; every such node
+   that is in /dev */
+static void by_desc(const char *name, nodes_t *out, char *line)
+{
+	char q[32], *w[6];
+	unsigned nw = 0, k = 0;
+	int fd;
+	float v;
+
+	for (const char *p = name; *p && k + 2u < sizeof(q); p++) {
+		int digit = isdigit((unsigned char)*p) != 0;
+
+		if (*p == '_' || (k > 0 && q[k - 1] && digit != (isdigit((unsigned char)q[k - 1]) != 0)))
+			q[k++] = 0;             /* a word ends */
+		if (*p != '_')
+			q[k++] = (char)tolower((unsigned char)*p);
+	}
+	q[k] = 0;
+	/* "all" asks for every match, as no word does: all_port_power is port_power */
+	for (unsigned i = 0; i < k && nw < 6u; i++)
+		if (q[i] && (i == 0 || q[i - 1] == 0) && strcmp(&q[i], "all") != 0)
+			w[nw++] = &q[i];
+	if (nw == 0)
+		return;
+	fd = open(VFS_NODES, O_RDONLY, 0);
+	if (fd < 0)
+		return;
+	while (out->n < ACT_NODES && line_of(fd, line)) {
+		char *d = line;
+		unsigned i;
+
+		if (*d == '#' || *d == 0)
+			continue;
+		while (*d && *d != ' ' && *d != '\t')
+			d++;
+		if (!*d || d - line >= ACT_NAME)
+			continue;
+		*d++ = 0;               /* line: the node, d: its description */
+		for (i = 0; i < nw && has_word(d, w[i]); i++)
+			;
+		if (i == nw && node_get(line, &v) == 0)
+			strcpy(out->name[out->n++], line);
+	}
+	close(fd);
+}
+
+/* NAME's nodes: from /cfg/nn.words (skip words dropped first), else the node /dev/NAME, else the
+   nodes whose descriptions have NAME's words (/cfg/nodes) */
 static int resolve(const char *name, nodes_t *out, char *line)
 {
 	char digits[4], *w[ACT_NODES + 1];
@@ -230,13 +308,15 @@ static int resolve(const char *name, nodes_t *out, char *line)
 		strcpy(out->name[0], name);
 		out->n = 1;
 	}
+	if (out->n == 0)
+		by_desc(name, out, line);
 	return out->n ? 0 : -1;
 }
 
 static int act_of(const char *word)
 {
-	for (int i = 0; i < (int)(sizeof(acts) / sizeof(acts[0])); i++)
-		if (strcmp(word, acts[i]) == 0)
+	for (int i = 0; i < NN_ACTS; i++)
+		if (strcmp(word, nn_act_names[i]) == 0)
 			return i;
 	return -1;
 }
@@ -308,13 +388,18 @@ static int job_step(void *ctx)
 		j->was = (uint8_t)c;
 		return 250;
 	}
-	if (j->at && (int32_t)(t - j->at) < 0)
-		return (int)(j->at - t);
+	/* the sleep is an int, 16 bits on a PIC24 (a negative one ends the task): at most 30 s at a
+	   time, j->at above says when the step is due */
+	if (j->at && (int32_t)(t - j->at) < 0) {
+		uint32_t d = j->at - t;
+
+		return d > 30000u ? 30000 : (int)d;
+	}
 	step(j, 0);
 	if (++j->done >= j->steps)
 		return -1;
 	j->at = t + j->pulse_ms;
-	return (int)j->pulse_ms;
+	return j->pulse_ms > 30000u ? 30000 : (int)j->pulse_ms;
 }
 
 /* cancel: every task nn started (their rows in /proc, as kill finds them): how many */
@@ -423,17 +508,17 @@ int nn_act(const char *answer, int yes, char *pending, void *scratch)
 		const char *s = c ? w[c + 1] : n > 2 ? w[2] : "-";
 
 		if (strcmp(s, "-") == 0 || resolve(s, &j->out, m->line) < 0) {
-			printf("nn: no node for %s (%s, or a name in /dev)\n", s, NN_WORDS);
+			printf("nn: no node for %s (a description: desc NODE TEXT; %s; a name in /dev)\n", s, NN_WORDS);
 			return -1;
 		}
 		strcpy(j->subject, j->out.name[0]);
 		if (c) {
 			j->cmp = w[c + 2][0] == '>' ? NN_C_GT : w[c + 2][0] == '<' ? NN_C_LT : NN_C_EQ;
-			j->limit = (float)atof(w[c + 3]);
+			j->limit = args_float(w[c + 3], NULL); /* not atof(): no libc float scanner */
 		}
 	}
 	if (n < 2 || strcmp(w[1], "-") == 0 || resolve(w[1], &j->out, m->line) < 0) {
-		printf("nn: no node for %s (%s, or a name in /dev)\n", n < 2 ? "-" : w[1], NN_WORDS);
+		printf("nn: no node for %s (a description: desc NODE TEXT; %s; a name in /dev)\n", n < 2 ? "-" : w[1], NN_WORDS);
 		return -1;
 	}
 	if (act == A_GET) {
@@ -454,7 +539,7 @@ int nn_act(const char *answer, int yes, char *pending, void *scratch)
 			printf("nn: set %s to what?\n", w[1]);
 			return -1;
 		}
-		j->value = (float)atof(w[2]);
+		j->value = args_float(w[2], NULL);
 	}
 	if ((act == A_PULSE || count > 1) && j->pulse_ms == 0)
 		j->pulse_ms = 500;

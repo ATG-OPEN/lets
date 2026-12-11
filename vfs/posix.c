@@ -319,8 +319,8 @@ static int posix_redirect(char *line, task_streams_t *s, const task_streams_t *s
 }
 #endif
 
-/* a built-in command, NULL if there is none */
-static const vfs_command_t *posix_builtin(const char *name)
+/* a built-in command, NULL if there is none (stat() asks too) */
+const vfs_command_t *vfs_builtin(const char *name)
 {
 	for (unsigned int i = 0; i < vfs_commands_count; i++) {
 		if (strcmp(name, vfs_commands[i].name) == 0) {
@@ -346,7 +346,7 @@ static vfs_node_t *posix_command(const char *name, bool *found, const vfs_comman
 		}
 
 		if (p.kind == VFS_NONE && p.dir == VFS_BIN) {
-			*builtin = posix_builtin(p.name);
+			*builtin = vfs_builtin(p.name);
 		}
 
 		if (p.kind != VFS_NODE) {
@@ -379,7 +379,7 @@ static vfs_node_t *posix_command(const char *name, bool *found, const vfs_comman
 		}
 	}
 
-	*builtin = posix_builtin(name);
+	*builtin = vfs_builtin(name);
 
 	return NULL;
 }
@@ -530,8 +530,10 @@ int __attribute__((__section__(".libc.system"))) system(const char *input)
 		close(in);
 	}
 
-	if (out >= 0) {
-		close(out);
+	/* a file replaced by `> f` is not committed while f is open elsewhere (tfsvfs): say so */
+	if (out >= 0 && close(out) < 0 && r == 0) {
+		printf("closing the output failed (a file open elsewhere is not replaced)\n");
+		r = -1;
 	}
 	errno = e;
 

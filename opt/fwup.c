@@ -74,6 +74,12 @@ static uint16_t le16(const uint8_t *p)
 	return (uint16_t)(p[0] | (p[1] << 8));
 }
 
+/* an instruction word: 3 bytes, low first */
+static uint32_t le24(const uint8_t *p)
+{
+	return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+}
+
 static uint32_t seg_addr(const uint8_t *h, unsigned i)
 {
 	return le32(h + FW_SEG_OFF + 8u * i);
@@ -84,16 +90,15 @@ static uint32_t seg_count(const uint8_t *h, unsigned i)
 	return le32(h + FW_SEG_OFF + 8u * i + 4u);
 }
 
-/* the job's task is still the job: it may have been killed (its memory freed with it) */
-static bool fw_job_alive(void)
-{
-	return fw_task != NULL && fw_task->state != TASK_UNUSED && fw_task->arg == fw;
-}
+static int fw_job(void *arg, uint64_t now);
 
-/* fw, unless a killed job left it dangling */
+/* fw, unless a killed job left it dangling. Only the task is looked at, never fw first: a killed
+   job's block is freed (and maybe someone else's now). fw_task is set only while a job owns fw
+   (NULL for a /dev/fw stream); its slot gone, or reused by another task, ends it */
 static fwup_t *fw_get(void)
 {
-	if (fw != NULL && fw->step != FW_STREAM && !fw_job_alive()) {
+	if (fw != NULL && fw_task != NULL &&
+	    (fw_task->state == TASK_UNUSED || fw_task->arg != fw || fw_task->entry != fw_job)) {
 		fw = NULL;
 		fw_task = NULL;
 	}
@@ -363,8 +368,7 @@ static int fw_finish(fwup_t *f)
 			b[k] = (at < FWUP_HEADER) ? f->hdr[at] : 0xFFu;
 		}
 
-		uint32_t w0 = b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16);
-		uint32_t w1 = b[3] | ((uint32_t)b[4] << 8) | ((uint32_t)b[5] << 16);
+		uint32_t w0 = le24(b), w1 = le24(b + 3);
 
 		if (fw_put(f, fw_layout->info + 2u * i, w0, w1) < 0) {
 			return -EIO;
@@ -380,8 +384,7 @@ static int fw_finish(fwup_t *f)
 static int fw_word(fwup_t *f)
 {
 	const uint8_t *d = f->dw;
-	uint32_t w0 = d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16);
-	uint32_t w1 = d[3] | ((uint32_t)d[4] << 8) | ((uint32_t)d[5] << 16);
+	uint32_t w0 = le24(d), w1 = le24(d + 3);
 
 	/* the boot sequence word stays erased: the confirmation programs it */
 	if (f->addr == fw_chip.seq && (w0 & w1) != FW_BLANK) {
@@ -479,6 +482,7 @@ static int fw_open(void *args, int flags)
 		f->step = FW_STREAM;
 		f->fd = -1;
 		fw = f;
+		fw_task = NULL; /* a stream: no job owns it (fw_get()) */
 	}
 
 	fw_begin(f);
@@ -601,18 +605,24 @@ static int fw_fail(fwup_t *f, const char *what)
 	return -1; /* the task stops, f freed with it */
 }
 
+/* the page at @a (active partition) the same as the one at @at (inactive) */
+static bool fw_same(uint32_t a, uint32_t at)
+{
+	for (uint32_t i = 0; i < fw_chip.page; i += 2u) {
+		if (fwup_hw_read(a + i) != fwup_hw_read(at + i)) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
 /* the page at @a copied from the active partition to the inactive one, unless the same */
 static int fw_carry_page(uint32_t a)
 {
 	uint32_t at = fw_chip.other + a, i;
 
-	for (i = 0; i < fw_chip.page; i += 2u) {
-		if (fwup_hw_read(a + i) != fwup_hw_read(at + i)) {
-			break;
-		}
-	}
-
-	if (i == fw_chip.page) {
+	if (fw_same(a, at)) {
 		return 0;
 	}
 
@@ -630,13 +640,7 @@ static int fw_carry_page(uint32_t a)
 		}
 	}
 
-	for (i = 0; i < fw_chip.page; i += 2u) {
-		if (fwup_hw_read(a + i) != fwup_hw_read(at + i)) {
-			return -1;
-		}
-	}
-
-	return 1;
+	return fw_same(a, at) ? 1 : -1;
 }
 
 static int fw_job(void *arg, uint64_t now)
@@ -888,7 +892,7 @@ static void fw_show(const char *name, uint32_t base)
 	if (s >= 0) {
 		printf("%d", s);
 	} else {
-		printf(fw_seq_blank(base) ? "none" : "bad");
+		printf("%s", fw_seq_blank(base) ? "none" : "bad"); /* a literal format: smart-io */
 	}
 
 	fw_bytes(base + fw_layout->info, 0, h, sizeof(h));

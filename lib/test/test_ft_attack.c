@@ -640,6 +640,23 @@ static void t_login(void)
 	who = "1.2.3";
 	CHECK(stat_("/boot/rc") == FT_REFUSED); /* spec: a new peer ends the login */
 
+	/* a peer name longer than FT_PEER_MAX - 1: refused, and the login of the last peer stays */
+	{
+		static char longp[FT_PEER_MAX + 8];
+
+		memset(longp, 'p', sizeof(longp) - 1);
+		CHECK(login(pw) == FT_OK && stat_("/boot/rc") == FT_OK);
+		who = longp;
+		CHECK(challenge() != 0 && stat_("/boot/rc") == FT_REFUSED);
+		who = "1.2.3";
+		CHECK(stat_("/boot/rc") == FT_OK); /* untouched by the long one */
+		who = longp;
+		longp[FT_PEER_MAX - 1] = '\0'; /* 63 characters: held whole, a peer as any */
+		CHECK(login(pw) == FT_OK && stat_("/boot/rc") == FT_OK && stat_("/boot/rc") == FT_OK);
+		who = "1.2.3";
+		CHECK(stat_("/boot/rc") == FT_REFUSED); /* the 63-character peer's login ended */
+	}
+
 	/* idle 10 min */
 	CHECK(login(pw) == FT_OK);
 	now += FT_IDLE_MS;

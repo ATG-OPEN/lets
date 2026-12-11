@@ -55,7 +55,10 @@ ACTING (-x)
     channel# ch#en              a name and its node(s); # is a number (1-3 digits), the same in
     all_channels ch1en ch2en    the node; several nodes: each of them
     @V vout                     a subject named only by its unit
-  A name not in the file that is a node in /dev (led1) is that node. A node's value is a float
+  A name not in the file that is a node in /dev (led1) is that node. Else the nodes whose
+  descriptions (/cfg/nodes, `desc`) have all the name's words: "turn off port power" (port_power)
+  switches every node described with port and power; "port power 2" only the one that also has
+  the word 2 (help desc). A node's value is a float
   (pins, vals). on: 1, off: 0, toggle: 1 if it was 0 else 0, set: VALUE, pulse: 1 then 0 after
   MS (default 500; a task "pulse"). get prints each node's value.
   x COUNT: toggle COUNT times, or pulse (1 then 0) COUNT times, one step each MS (for MS;
@@ -135,7 +138,8 @@ CHAT
 
 ERRORS
   nn: not a command (ANSWER)           -x: the answer is unknown / not an action
-  nn: no node for NAME (/cfg/nn.words, or a name in /dev)   -x: add a line to /cfg/nn.words
+  nn: no node for NAME (a description: desc NODE TEXT; ...)  -x: describe the node (desc), or
+                                       add a line to /cfg/nn.words
   nn: set NAME to what?                -x: set without a value
   nn: N times? (1 to 1000)             -x: x 0, or more than 1000
   nn: nothing asked (nn -x WORDS first)    nn -y with nothing kept

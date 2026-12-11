@@ -39,16 +39,20 @@ static bool vfs_node_busy(int node);
 static const vfs_handler_t vfs_blk_handlers; /* defined with the block devices */
 
 
-static vfs_fs_type_t *vfs_types; /* registered file system types */
+/* registered file system types, oldest first: a table, not a list through the types, so they
+   stay const (in flash, not RAM) */
+static const vfs_fs_type_t *vfs_types[VFS_FS_TYPES];
 
 /* the tables vfs_dirs[] and vfs_fds[] are the project's: LETS_STORAGE() in its main.c */
 
 /* -------------------------------------------------------------------------- */
 /* nodes */
 
+/* the table itself, not vfs_nodes_get(): that is in another object, never inlined, and this
+   runs in every node loop */
 static vfs_node_t *vfs_at(int i)
 {
-	return vfs_nodes_get() + i;
+	return &vfs_nodes[i];
 }
 
 static bool vfs_used(int i)
@@ -110,12 +114,12 @@ static void vfs_drop(int i)
 	vfs_at(i)->args = NULL;
 }
 
-/* the node named @name in @dir, -1 if none */
+/* the node named @name in @dir (@name NULL: any), -1 if none */
 static int vfs_child(uint8_t dir, const char *name)
 {
 	for (int i = 0; i < (int)vfs_nodes_max; i++) {
 		if (vfs_used(i) && vfs_parent(vfs_at(i)) == dir &&
-		    strcmp(vfs_name(vfs_at(i)), name) == 0) {
+		    (name == NULL || strcmp(vfs_name(vfs_at(i)), name) == 0)) {
 			return i;
 		}
 	}
@@ -123,20 +127,21 @@ static int vfs_child(uint8_t dir, const char *name)
 	return -1;
 }
 
-/* the directory named @name in @dir (/bin and /dev too), -1 if none */
+/* the directory named @name in @dir (/bin and /dev too), -1 if none; @name NULL: any directory
+   of the table in @dir (only asked for dir >= VFS_DIR_FIRST, so not /bin or /dev) */
 static int vfs_subdir(uint8_t dir, const char *name)
 {
-	if (dir == VFS_ROOT && strcmp(name, "bin") == 0) {
+	if (name != NULL && dir == VFS_ROOT && strcmp(name, "bin") == 0) {
 		return VFS_BIN;
 	}
 
-	if (dir == VFS_ROOT && strcmp(name, "dev") == 0) {
+	if (name != NULL && dir == VFS_ROOT && strcmp(name, "dev") == 0) {
 		return VFS_DEV;
 	}
 
 	for (unsigned int k = 0; k < vfs_dirs_max; k++) {
 		if (vfs_dirs[k].name[0] != '\0' && vfs_dirs[k].parent == dir &&
-		    strcmp(vfs_dirs[k].name, name) == 0) {
+		    (name == NULL || strcmp(vfs_dirs[k].name, name) == 0)) {
 			return (int)(VFS_DIR_FIRST + k);
 		}
 	}
@@ -144,21 +149,22 @@ static int vfs_subdir(uint8_t dir, const char *name)
 	return -1;
 }
 
+/* no node, directory or mount in @dir (dir >= VFS_DIR_FIRST) */
 static bool vfs_dir_empty(uint8_t dir)
 {
+	return vfs_child(dir, NULL) < 0 && vfs_subdir(dir, NULL) < 0 && vfs_mount_get(dir, NULL) == NULL;
+}
+
+/* the plain node (/dev, /bin) called @p name, -1 if none */
+static int vfs_plain_find(const char *name)
+{
 	for (int i = 0; i < (int)vfs_nodes_max; i++) {
-		if (vfs_used(i) && vfs_parent(vfs_at(i)) == dir) {
-			return false;
+		if (vfs_used(i) && !vfs_prefixed(vfs_at(i)) && strcmp(vfs_at(i)->name, name) == 0) {
+			return i;
 		}
 	}
 
-	for (unsigned int k = 0; k < vfs_dirs_max; k++) {
-		if (vfs_dirs[k].name[0] != '\0' && vfs_dirs[k].parent == dir) {
-			return false;
-		}
-	}
-
-	return vfs_mount_get(dir, NULL) == NULL;
+	return -1;
 }
 
 /* a name for @dir: not there yet, no '/', not too long for a node there */
@@ -171,12 +177,14 @@ static bool vfs_name_free(uint8_t dir, const char *name, size_t max)
 	       vfs_mount_get(dir, NULL) == NULL && vfs_child(dir, name) < 0 && vfs_subdir(dir, name) < 0;
 }
 
-/* the name a node in @dir gets in the table */
+/* the name a node in @dir gets in the table; a plain one (/bin, /dev) must be free in both, as
+   /bin and /dev share one name space (a bare name finds only the first) */
 static int vfs_fullname(uint8_t dir, const char *name, char *full)
 {
 	bool plain = (dir == VFS_BIN || dir == VFS_DEV);
 
-	if (!vfs_name_free(dir, name, VFS_NODE_NAME_MAX - (plain ? 1u : 2u))) {
+	if (!vfs_name_free(dir, name, VFS_NODE_NAME_MAX - (plain ? 1u : 2u)) ||
+	    (plain && vfs_plain_find(name) >= 0)) {
 		return -1;
 	}
 
@@ -313,11 +321,8 @@ int vfs_resolve(const char *path, vfs_path_t *p)
 		/* a bare name: any plain node, from anywhere */
 		bool bare = (strchr(path, '/') == NULL);
 
-		for (int i = 0; c < 0 && bare && i < (int)vfs_nodes_max; i++) {
-			if (vfs_used(i) && !vfs_prefixed(vfs_at(i)) &&
-			    strcmp(vfs_at(i)->name, p->name) == 0) {
-				c = i;
-			}
+		if (c < 0 && bare) {
+			c = vfs_plain_find(p->name);
 		}
 
 		if (c >= 0) {
@@ -524,13 +529,9 @@ int stat(const char *path, struct stat *st)
 	e.node = p.node;
 
 	/* a built-in command: in /bin, though no node */
-	if (p.kind == VFS_NONE && p.dir == VFS_BIN) {
-		for (unsigned int i = 0; i < vfs_commands_count; i++) {
-			if (strcmp(p.name, vfs_commands[i].name) == 0) {
-				e.kind = VFS_NODE;
-				e.node = -1;
-			}
-		}
+	if (p.kind == VFS_NONE && p.dir == VFS_BIN && vfs_builtin(p.name) != NULL) {
+		e.kind = VFS_NODE;
+		e.node = -1;
 	}
 
 	if (e.kind == VFS_NONE) {
@@ -646,13 +647,7 @@ void seekdir(DIR *d, long at)
    showed both (a board's /dev 2026-12-02) */
 static bool vfs_plain_taken(const char *name)
 {
-	for (int i = 0; i < (int)vfs_nodes_max; i++) {
-		if (vfs_used(i) && !vfs_prefixed(vfs_at(i)) && strcmp(vfs_at(i)->name, name) == 0) {
-			return true;
-		}
-	}
-
-	return false;
+	return vfs_plain_find(name) >= 0;
 }
 
 int vfs_node_create(const char *path, bool hidden, void *args, const vfs_handler_t *handlers)
@@ -967,6 +962,7 @@ vfs_blk_t *vfs_blk_get(const char *path)
 /* handles: a table of what is open, devices and files alike (vfs_fd_t: vfs.h) */
 
 #define VFS_FD_PEER 0x80u /* the driver saw a new peer (vfs_peer_new()), not asked yet */
+#define VFS_FD_ABORT 0x40u /* vfs_file_abort() while others held it: the last holder aborts */
 
 static int8_t vfs_fd_served = -1; /* the handle a node's handler is called for */
 
@@ -977,14 +973,14 @@ static vfs_fd_t *vfs_fd(int handle)
 	return (k >= 0 && k < (int)vfs_fds_max && vfs_fds[k].holders > 0) ? &vfs_fds[k] : NULL;
 }
 
-static int vfs_fd_new(const vfs_fs_type_t *type, void *fs, void *object, int flags)
+static int vfs_fd_new(const vfs_fs_type_t *type, uint8_t dir, void *object, int flags)
 {
 	for (unsigned int k = 0; k < vfs_fds_max; k++) {
 		vfs_fd_t *f = &vfs_fds[k];
 
 		if (f->holders == 0) {
 			f->type = type;
-			f->fs = fs;
+			f->dir = dir;
 			f->object = object;
 			f->position = 0;
 			f->holders = 1;
@@ -1208,7 +1204,9 @@ int vfs_fd_drop(int handle)
 	int r = 0;
 
 	if (f->type != NULL) {
-		r = f->type->close(f->object);
+		/* aborted while shared (vfs_file_abort): the last holder aborts instead of committing */
+		r = ((f->flags & VFS_FD_ABORT) && f->type->abort != NULL) ? f->type->abort(f->object)
+									    : f->type->close(f->object);
 	} else {
 		vfs_node_t *n = vfs_fd_serve(handle);
 
@@ -1351,6 +1349,15 @@ int vfs_file_abort(int handle)
 		return -1;
 	}
 
+	/* others still hold it (a task's stream, vfs_fd_hold): only this reference goes, as close()
+	   does (freeing the slot would let open() reuse it under them); the last holder's close
+	   then aborts, not commits (VFS_FD_ABORT) */
+	if (f->holders > 1) {
+		f->flags |= VFS_FD_ABORT;
+		vfs_fd_close(handle);
+		return -1;
+	}
+
 	int r = 0;
 
 	if (f->type != NULL) {
@@ -1365,7 +1372,7 @@ int vfs_file_abort(int handle)
 int vfs_node_open(int node, int flags)
 {
 	vfs_node_t *n = vfs_at(node);
-	int handle = vfs_fd_new(NULL, NULL, n, flags);
+	int handle = vfs_fd_new(NULL, 0, n, flags);
 
 	if (handle >= 0 && n->handlers->open_handler != NULL) {
 		vfs_fd_served = (int8_t)handle;
@@ -1385,7 +1392,7 @@ int vfs_file_open(const vfs_path_t *p, int flags)
 	}
 
 	/* a handle first: the type's open() can take a lot of memory and flash time */
-	int handle = vfs_fd_new(type, fs, NULL, flags);
+	int handle = vfs_fd_new(type, p->dir, NULL, flags);
 
 	if (handle < 0) {
 		return -1;
@@ -1414,22 +1421,24 @@ int vfs_file_info(const vfs_path_t *p, vfs_info_t *info)
 /* -------------------------------------------------------------------------- */
 /* mounts */
 
-int vfs_fs_register(vfs_fs_type_t *type)
+int vfs_fs_register(const vfs_fs_type_t *type)
 {
 	if (type == NULL || type->name == NULL) {
 		return -1;
 	}
 
-	for (vfs_fs_type_t *t = vfs_types; t != NULL; t = t->next) {
-		if (t == type) {
+	for (unsigned int k = 0; k < VFS_FS_TYPES; k++) {
+		if (vfs_types[k] == type) {
+			return 0;
+		}
+
+		if (vfs_types[k] == NULL) {
+			vfs_types[k] = type;
 			return 0;
 		}
 	}
 
-	type->next = vfs_types;
-	vfs_types = type;
-
-	return 0;
+	return -1;
 }
 
 void *vfs_mount_get(uint8_t dir, const vfs_fs_type_t **type)
@@ -1454,12 +1463,15 @@ int mount(const char *source, const char *path, const char *type, unsigned long 
 
 	(void)data;
 
-	vfs_fs_type_t *t = vfs_types;
+	const vfs_fs_type_t *t = NULL;
 	vfs_path_t p;
 	int d = -1;
 
-	while (t != NULL && (type == NULL || strcmp(t->name, type) != 0)) {
-		t = t->next;
+	/* newest first, as the list was: no type given takes the last registered */
+	for (unsigned int k = VFS_FS_TYPES; t == NULL && k-- > 0;) {
+		if (vfs_types[k] != NULL && (type == NULL || strcmp(vfs_types[k]->name, type) == 0)) {
+			t = vfs_types[k];
+		}
 	}
 
 	if (t == NULL || source == NULL || vfs_resolve(path, &p) < 0) {
@@ -1527,7 +1539,7 @@ int umount(const char *path)
 	}
 
 	for (unsigned int k = 0; k < vfs_fds_max; k++) {
-		if (vfs_fds[k].holders > 0 && vfs_fds[k].fs == d->fs) {
+		if (vfs_fds[k].holders > 0 && vfs_fds[k].type != NULL && vfs_fds[k].dir == p.dir) {
 			return -1; /* a file is open */
 		}
 	}

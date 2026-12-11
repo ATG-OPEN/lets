@@ -567,6 +567,11 @@ static int rename_read(void *args, void *buffer, unsigned int length)
 	return 0;
 }
 
+static int plain_cmd(void *args, int argc, char *argv[])
+{
+	return 0;
+}
+
 static void test_tree(void)
 {
 	static uint8_t ram0_mem[4096];
@@ -670,7 +675,9 @@ static void test_tree(void)
 	CHECK(strcmp(buf, "line1\nline2\n") == 0);
 	/* help without a table in flash (bin/help.c, VFS_HELP_FILE): the cards' file, each after "\fNAME" */
 	{
-		static const char cards[] = "\fls\nls - LS\nusage: ls\n\nmore of ls\n"
+		/* a header longer than a name first: it matches nothing and writes nothing past the name */
+		static const char cards[] = "\fa-header-much-longer-than-any-node-name\nlong - LONG\n"
+					    "\fls\nls - LS\nusage: ls\n\nmore of ls\n"
 					    "\fprobe\nprobe - PROBE\nusage: probe\n\nmore\n";
 		int hf = open("/mnt/ee/help.txt", O_WRONLY | O_CREAT | O_TRUNC, 0);
 
@@ -679,7 +686,7 @@ static void test_tree(void)
 					      "pin, a val) is a command too: help pin-node, help val-node\n") == 0);
 		CHECK(hf >= 0 && write(hf, (void *)cards, sizeof(cards) - 1) == (int)sizeof(cards) - 1 &&
 		      close(hf) == 0);
-		CHECK(strncmp(capture("help"), "ls - LS\nprobe - PROBE\nhelp NAME", 31) == 0);
+		CHECK(strncmp(capture("help"), "long - LONG\nls - LS\nprobe - PROBE\nhelp NAME", 43) == 0);
 		CHECK(strcmp(capture("help /bin/ls"), "ls - LS\nusage: ls\n\nmore of ls\n") == 0);
 		CHECK(strcmp(capture("ls -h"), "ls - LS\nusage: ls\n") == 0);
 		CHECK(strcmp(capture("probe -h"), "probe - PROBE\nusage: probe\n") == 0);
@@ -687,6 +694,45 @@ static void test_tree(void)
 		CHECK(system("rm /mnt/ee/help.txt") == 0);
 	}
 	CHECK(system("echo replaced > /mnt/ee/boot.as") == 0);
+	/* an O_TRUNC write is not committed while the file it replaces is still open elsewhere (its
+	   close would free the blocks the other handle reads): close says -1, the old file stays */
+	{
+		int a = open("/mnt/ee/boot.as", O_RDONLY, 0);
+		int w = open("/mnt/ee/boot.as", O_WRONLY | O_CREAT | O_TRUNC, 0);
+
+		CHECK(a >= 0 && w >= 0 && write(w, "new\n", 4) == 4);
+		CHECK(close(w) == -1);
+		CHECK(read(a, buf, sizeof(buf)) == 9 && strncmp(buf, "replaced\n", 9) == 0);
+		CHECK(close(a) == 0);
+		CHECK(read_all("/mnt/ee/boot.as", buf, sizeof(buf)) == 9 && strcmp(buf, "replaced\n") == 0);
+		/* the reader opened after the write began: the same */
+		w = open("/mnt/ee/boot.as", O_WRONLY | O_CREAT | O_TRUNC, 0);
+		a = open("/mnt/ee/boot.as", O_RDONLY, 0);
+		CHECK(a >= 0 && w >= 0 && write(w, "new\n", 4) == 4 && close(w) == -1 && close(a) == 0);
+		/* the reader closed first (as ed does): replaced */
+		a = open("/mnt/ee/boot.as", O_RDONLY, 0);
+		w = open("/mnt/ee/boot.as", O_WRONLY | O_CREAT | O_TRUNC, 0);
+		CHECK(a >= 0 && w >= 0 && write(w, "new\n", 4) == 4 && close(a) == 0 && close(w) == 0);
+		CHECK(read_all("/mnt/ee/boot.as", buf, sizeof(buf)) == 4 && strcmp(buf, "new\n") == 0);
+		CHECK(system("echo replaced > /mnt/ee/boot.as") == 0);
+	}
+	/* an abort of a handle someone else still holds drops only that reference: the slot is not
+	   freed under the other holder (open() must not reuse it), and the last close aborts too:
+	   the new file is not made */
+	{
+		int w = open("/mnt/ee/held", O_WRONLY | O_CREAT | O_TRUNC, 0);
+
+		CHECK(w >= 0 && write(w, "x\n", 2) == 2);
+		vfs_fd_hold(w);
+		CHECK(ioctl(w, LETS_IOC_ABORT) == -1);
+
+		int o = open("/tmp/other", O_WRONLY | O_CREAT, 0);
+
+		CHECK(o >= 0 && o != w && close(o) == 0);
+		close(w);
+		CHECK(read_all("/mnt/ee/held", buf, sizeof(buf)) < 0);
+		CHECK(system("rm /tmp/other") == 0);
+	}
 	CHECK(read_all("/mnt/ee/boot.as", buf, sizeof(buf)) == 9);
 
 	/* a redirect closes what it opened: this would run out of handles */
@@ -906,6 +952,14 @@ static void test_tree(void)
 	CHECK(vfs_chdir("/mnt/ee") == 0 && vfs_resolve("dn1", &rp) == 0 && rp.kind == VFS_NODE);
 	CHECK(vfs_resolve("/dev/dn1", &rp) == 0 && rp.kind == VFS_NODE);
 	CHECK(vfs_chdir("/") == 0);
+	/* /bin and /dev share one name space: a command dn2 in /bin keeps /dev/dn2 and a rename to
+	   dn2 out (a bare name would find only one of the two) */
+	static vfs_handler_t plain_cmd_node = {.execute_handler = plain_cmd};
+	int dn2 = vfs_node_create("dn2", false, NULL, &plain_cmd_node);
+	CHECK(dn2 >= 0 && vfs_resolve("/bin/dn2", &rp) == 0 && rp.kind == VFS_NODE);
+	CHECK(vfs_node_create("/dev/dn2", false, NULL, &rename_node) < 0);
+	CHECK(vfs_chdir("/dev") == 0 && system("mv dn1 dn2") == -1 && vfs_chdir("/") == 0);
+	CHECK(vfs_resolve("/dev/dn1", &rp) == 0 && rp.kind == VFS_NODE);
 
 	/* a transfer given up leaves the old file, and no new one */
 	int afd = open("/mnt/ee/keep", O_WRONLY | O_CREAT | O_TRUNC, 0);

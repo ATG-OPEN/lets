@@ -32,6 +32,23 @@ typedef struct {
 	uint8_t step; /* 0 stat, 1 meminfo, 2 the header, 3 + k task slot k */
 } top_t;
 
+/* "/proc/N" into @p buf (8 bytes or more), N < 100, by hand: snprintf() is slow on a small MCU
+   (a PIC24: ~10 ms a number), and top and kill try every slot in one call: through netsh that was
+   over a second and the watchdog reset the board */
+char *top_proc_path(char *buf, unsigned int k)
+{
+	char *p = buf + 6;
+
+	strcpy(buf, "/proc/");
+	if (k >= 10u) {
+		*p++ = (char)('0' + k / 10u % 10u);
+	}
+	*p++ = (char)('0' + k % 10u);
+	*p = '\0';
+
+	return buf;
+}
+
 /* line @p i of `top` but the header (0 stat, 1 meminfo, 2 + k slot k): its length, 0 or -1 */
 static int top_line(unsigned int i, char *piece, unsigned int max)
 {
@@ -40,18 +57,7 @@ static int top_line(unsigned int i, char *piece, unsigned int max)
 	if (i < 2u) {
 		strcpy(path, (i == 0u) ? "/proc/stat" : "/proc/meminfo");
 	} else {
-		/* "/proc/N" by hand: snprintf() is slow on a small MCU (a PIC24: ~10 ms a number), and
-		   the slots after the last task are tried too, all in one call: through netsh that
-		   was over a second and the watchdog reset the board */
-		unsigned int k = i - 2u;
-		char *p = path + 6;
-
-		strcpy(path, "/proc/");
-		if (k >= 10u) {
-			*p++ = (char)('0' + k / 10u % 10u);
-		}
-		*p++ = (char)('0' + k % 10u);
-		*p = '\0';
+		top_proc_path(path, i - 2u);
 	}
 
 	int fd = open(path, O_RDONLY, 0);

@@ -92,6 +92,7 @@ void nn_stop(nn_t *n);
 void nn_token(const nn_t *n, unsigned i, char *buf, unsigned size);
 
 extern const char *const nn_tag_names[NN_TAGS];
+extern const char *const nn_act_names[NN_ACTS]; /* "unknown" "on" ... "cancel", by NN_A_* */
 
 /* nn -x (act.c): does ANSWER on the board's nodes (/cfg/nn.words). YES 0: what changes something
    is only said and kept in PENDING (NN_ANSWER_MAX + 1) for `nn -y`. SCRATCH: NN_ACT_SCRATCH bytes

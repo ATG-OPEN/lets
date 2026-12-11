@@ -140,7 +140,8 @@ typedef struct {
 	int count;	   /* repeats left (< 0 = forever) */
 	int element_count; /* (delay, value) pairs */
 	int element;	   /* the next pair */
-	int state;	   /* 1 = the delay of the next pair has passed */
+	int state;	   /* 1 = waiting the delay of the next pair */
+	uint32_t left_ms;  /* of that delay, still to sleep */
 	float *delay;	   /* seconds before each value */
 	float *value;	   /* the values */
 } pin_output_t;
@@ -154,7 +155,7 @@ static int pin_output_loop(void *args, uint64_t system_time)
 
 	pin_output_t *g = args;
 
-	if (g->state > 0) {
+	if (g->state > 0 && g->left_ms == 0) {
 		float value = g->value[g->element];
 
 		if (pin_node_write(g->args, &value, sizeof value) < 0) {
@@ -176,14 +177,21 @@ static int pin_output_loop(void *args, uint64_t system_time)
 	if (g->count == 0)
 		return -1; /* done: the task ends */
 
-	int delay = 0;
+	if (g->state == 0) {
+		float ms = g->delay[g->element] * 1000.0f;
 
-	if (g->delay[g->element] > 0)
-		delay = (int)(g->delay[g->element] * 1000);
+		/* up to ~46 days; a float past uint32_t would not convert */
+		g->left_ms = (ms > 4.0e9f) ? 4000000000u : (ms > 0) ? (uint32_t)ms : 0u;
+		g->state = 1;
+	}
 
-	g->state = 1;
+	/* the sleep is an int, 16 bits on a PIC24 (a negative one ends the task): a longer delay is
+	   slept 30 s at a time */
+	uint32_t d = (g->left_ms > 30000u) ? 30000u : g->left_ms;
 
-	return delay; /* run again when the next value is due, ms */
+	g->left_ms -= d;
+
+	return (int)d; /* run again when the next value is due, ms */
 }
 
 /* ------------------------------------------------------------------------ */
@@ -194,22 +202,22 @@ int pin_node_execute(void *args, int argc, char *argv[])
 		return -1;
 
 	if (argc == 2 && strcmp(argv[1], "-h") == 0) {
-		if (!vfs_help_short("pin-node"))
+		if (!vfs_node_help(argv[0], "pin-node"))
 			printf("usage: NAME [VALUE]\n");
 		return 0;
 	}
 
+	float value;
+
 	/* NAME: its value; NAME VALUE: writes it (as a val node; -i -s and -o 1 0 VALUE still work) */
 	if (argc == 1 || (argc == 2 && argv[1][0] != '-') || (argc == 2 && argv[1][1] >= '0' && argv[1][1] <= '9')) {
-		float value;
 		char *end = NULL;
 
 		if (argc == 2) {
 			value = args_float(argv[1], &end);
 
 			if (end == argv[1] || *end != '\0') {
-				printf("bad argument\n");
-				return -1;
+				goto bad;
 			}
 
 			if (pin_node_write(args, &value, sizeof value) < 0) {
@@ -218,6 +226,8 @@ int pin_node_execute(void *args, int argc, char *argv[])
 			}
 		}
 
+show:
+		/* pin_node_read() gives 0 only for a buffer smaller than a float: never here */
 		if (pin_node_read(args, &value, sizeof value) <= 0) {
 			if (argc == 2) {
 				return 0; /* an output that cannot be read back */
@@ -235,30 +245,19 @@ int pin_node_execute(void *args, int argc, char *argv[])
 
 	if (strcmp(argv[1], "-i") == 0) {
 		if (argc < 3) {
-			printf("bad argument\n");
-			return -1;
+			goto bad;
 		}
 
 		if (strcmp(argv[2], "-s") == 0) {
 			if (argc != 3) {
-				printf("bad argument\n");
-				return -1;
+				goto bad;
 			}
 
-			float value;
-
-			if (pin_node_read(args, &value, sizeof value) < 0) {
-				printf("read error\n");
-				return -1;
-			}
-
-			printf("%s %.2f\n", argv[0], (double)value);
-
-			return 0;
+			argc = 1; /* -i -s: the same as NAME */
+			goto show;
 		} else if (strcmp(argv[2], "-l") == 0) {
 			if (argc < 5) {
-				printf("bad argument\n");
-				return -1;
+				goto bad;
 			}
 
 			pin_input_t *input = malloc(sizeof(pin_input_t));
@@ -285,19 +284,16 @@ int pin_node_execute(void *args, int argc, char *argv[])
 			return 0;
 		}
 
-		printf("bad argument\n");
-		return -1;
+		goto bad;
 	} else if (strcmp(argv[1], "-o") == 0) {
 		if (argc < 5) {
-			printf("bad argument\n");
-			return -1;
+			goto bad;
 		}
 
 		int repeat_count = atoi(argv[2]);
 
 		if (repeat_count == 0) {
-			printf("bad argument\n");
-			return -1;
+			goto bad;
 		}
 
 		int element_count = (argc - 3) / 2;
@@ -318,6 +314,7 @@ int pin_node_execute(void *args, int argc, char *argv[])
 		output->element_count = element_count;
 		output->element = 0;
 		output->state = 0;
+		output->left_ms = 0;
 		output->delay = (float *)(buf + sizeof(pin_output_t));
 		output->value =
 			(float *)(buf + sizeof(pin_output_t) + sizeof(float) * element_count);
@@ -338,8 +335,7 @@ int pin_node_execute(void *args, int argc, char *argv[])
 		return 0;
 	} else if (strcmp(argv[1], "-c") == 0) {
 		if (argc < 5) {
-			printf("bad argument\n");
-			return -1;
+			goto bad;
 		}
 
 		if (strcmp(argv[2], "-i") == 0) {
@@ -352,13 +348,16 @@ int pin_node_execute(void *args, int argc, char *argv[])
 			return 0;
 		}
 
-		printf("bad argument\n");
-		return -1;
+		goto bad;
 	} else if (strcmp(argv[1], "-help") == 0) {
 		printf("\t-o c [delay value]\n\t-i -s\n\t-i -l delay delta\n"
 		       "\t-c -o offset k\n\t-c -i offset k\n");
 		return 0;
 	}
 
+	return -1;
+
+bad:
+	printf("bad argument\n");
 	return -1;
 }

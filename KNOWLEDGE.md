@@ -128,7 +128,9 @@ the PC build and tests (Doxygen for `make docs`, clang-format for `make format`)
 - **Pins** (`opt/pin.h`, owner decision 6, 2026-12-02: gpa + drn-boards pinio merged): `opt/pin.c`
   the node (was `opt/gpa.c`; `pin_t`, `pin_register_node()`, one float per read/write, `NAME -i/-o/-c`;
   `opt/gpa.h` + `opt/gpa.c` keep the old names: `gpa_t`, `gpa_register_node()`; link gpa.c OR pin.c);
-  `opt/pinio.c` the `pin` command (`pin NAME PIN in|out|adc|rms|pwm|bus ...`, each point a pin node,
+  `opt/pinio.c` the `pin` command (`pin NAME PIN in|out|adc|rms|pwm|bus ...`, each point a pin node;
+  `bus N in [pu|pd]` (2026-12-11) N pins read as one value from PORT, no write, PIN_F_IN; only on a
+  port with `pin_port_t.bus_in` 1 (port/pic24/pin.c; DiRo6's own port in drn-boards has not: refused),
   `PIN_MAX` 16 static; `pin_initialize(caps, port)`, `pin_claim("RF5")` for a driver's pins,
   `pin_points()`; the library `pin_add()`... is plain C, host-tested; the list `pin` goes through
   lines.h since 2026-12-02: netsh gets every line, the prompt after them); the board's free pins are a
@@ -299,7 +301,8 @@ Other:
   for 2 s, for any peer (as the shell's SHELL_PASSWORD_DELAY). A name over 15 characters is
   refused at OPEN (4), so no temporary file is left (tester 2026-12-02).
 - `tfs` directly (not through the vfs): `tfs_remove`/`tfs_rename` of an open file still frees its blocks;
-  a TFS_TRUNC writer's close drops the old file even if another handle reads it.
+  a TFS_TRUNC writer's close drops the old file even if another handle reads it. Through the vfs
+  (tfsvfs) since 2026-12-11 that close is refused (-1, the old file kept) while the old file is open.
 - Watchdog: `wdt-all` (every task watched, hooks only in ports) tested on the EFR32 kits
   2026-11-18, PIC24 compiled only. A PIC24 board needs `port/pic24/wdt.c` in its project and
   `FWDTEN = ON_SWDTEN`, `WINDIS = OFF`, `WDTCMX = LPRC`, `FWPSA`/`WDTPS` for the period
@@ -327,6 +330,20 @@ Other:
   version, 6.3 KB, did not fit either): owner decision open.
 
 ## History
+
+- 2026-12-11 (review pass, all repos unfrozen): bugs: help header over 17 characters wrote past
+  head[]; as from a 63-character cwd overflowed cwd[]; an O_TRUNC tfs close while the old file is
+  open elsewhere (now -1, old kept); vfs_file_abort with other holders freed the slot (now drops
+  one reference, -1); /bin and /dev names checked together on create and rename; nn -x scratch
+  clobbered model/work/act (ended() freed garbage); nn and `pin -o` sleeps over 32.767 s ended the
+  task (16-bit int: slept 30 s at a time now); fw_get() read a killed job's freed block; ft refuses
+  peers of 64+ characters (was: every request ended the login); a reused ADC slot took the old
+  channel's sample. Size/RAM: vfs_fds .fs -> dir id, fs types const in a table (VFS_FS_TYPES 4),
+  rc line from the heap, shell Tab state on the stack, struct padding (shell_t, slot_t, tty_args_t,
+  ft_t, byte8), literal printf formats (smart-io), strstr/strtod/atof gone from LETS (args_float),
+  shared helpers (proc_num, tfs_io, vfs_plain_find, vfs_builtin, top_proc_path, as_next_part,
+  fw_same, le24); `ARGSCRIPT_NO_TEXT` drops argscript_start() for a board that does not call it.
+  GA606 -1.8 KB flash / -324 B RAM, DiRo6 -3.9 KB / -320 B. New: `pin NAME PIN bus N in [pu|pd]`.
 
 - 2026-12-03 (second part, board: `kill ft` + restart lost 646 B of heap each time): memory follows
   the task too. `lets_spawn()` gives ctx to the task (freed at its end or kill; the step must not
